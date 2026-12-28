@@ -1,0 +1,357 @@
+"""FixMate: husets servicebog i Home Assistant."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import homeassistant.helpers.config_validation as cv
+import voluptuous as vol
+from aiohttp import web
+from homeassistant.components import frontend, panel_custom, websocket_api
+from homeassistant.components.http import HomeAssistantView, StaticPathConfig
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.http import KEY_HASS
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
+
+from .book import BookError
+from .const import DOMAIN, PANEL_URL, SIGNAL, STATIC_URL
+from .coordinator import MAX_FILE, FixMate, FixMateEntry, file_type
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+PLATFORMS = ["calendar", "sensor", "todo"]
+FRONTEND = Path(__file__).parent / "frontend"
+FILE_ID = re.compile(r"^[0-9a-f]{32}$")
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Det, der kun må registreres én gang: filer, kommandoer og handlinger."""
+    version = (await async_get_integration(hass, DOMAIN)).version
+    # Versionen står i stien, så browseren henter alle filer igen efter en opdatering
+    url = f"{STATIC_URL}/{version}"
+    await hass.http.async_register_static_paths([StaticPathConfig(url, str(FRONTEND), True)])
+    hass.data[DOMAIN] = {"url": f"{url}/fixmate.js"}
+    for command in (ws_subscribe, ws_do):
+        websocket_api.async_register_command(hass, command)
+    hass.http.register_view(UploadView())
+    hass.http.register_view(FileView())
+    _register_services(hass)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: FixMateEntry) -> bool:
+    mate = entry.runtime_data = FixMate(hass, entry)
+    await mate.load()
+    url = hass.data[DOMAIN]["url"]
+    await panel_custom.async_register_panel(
+        hass,
+        frontend_url_path=PANEL_URL,
+        webcomponent_name="fixmate-panel",
+        sidebar_title="FixMate",
+        sidebar_icon="mdi:tools",
+        module_url=url,
+        embed_iframe=False,
+        require_admin=False,
+    )
+    entry.async_on_unload(lambda: frontend.async_remove_panel(hass, PANEL_URL))
+    frontend.add_extra_js_url(hass, url)  # kortet til dashboards
+    entry.async_on_unload(lambda: frontend.remove_extra_js_url(hass, url))
+    hass.data[DOMAIN]["mate"] = mate
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    mate.tell()  # skærme, der allerede er åbne, får servicebogen nu
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: FixMateEntry) -> bool:
+    """Servicebogen og filerne bliver liggende, så de er der igen ved en ny installation."""
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
+    hass.data[DOMAIN].pop("mate", None)
+    return True
+
+
+def _mate(hass: HomeAssistant) -> FixMate | None:
+    return hass.data.get(DOMAIN, {}).get("mate")
+
+
+# ---- skærmen ----
+
+
+@websocket_api.websocket_command({vol.Required("type"): "fixmate/subscribe"})
+@callback
+def ws_subscribe(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Send servicebogen nu, og hver gang den ændres."""
+
+    @callback
+    def send() -> None:
+        if mate := _mate(hass):
+            data = mate.book.public(mate.today)
+            connection.send_message(websocket_api.event_message(msg["id"], data))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL, send)
+    connection.send_result(msg["id"])
+    send()
+
+
+type Action = Callable[[FixMate, dict[str, Any]], Awaitable[Any]]
+
+
+async def _thing(mate: FixMate, data: dict[str, Any]) -> Any:
+    """Gem tingen, og ved en ny også de opgaver, der er valgt til den. Alt eller intet."""
+    book = mate.book
+    new = not data["thing"].get("id")
+    key = book.save_thing(data["thing"])
+    try:
+        for task in data.get("tasks") or []:
+            book.save_task({**task, "id": "", "thing": key}, mate.today)
+    except (BookError, TypeError, AttributeError):
+        if new:
+            book.remove_thing(key)
+        raise
+    await mate.changed()
+    return {"id": key}
+
+
+async def _remove_thing(mate: FixMate, data: dict[str, Any]) -> None:
+    files = mate.book.remove_thing(data["id"])
+    await mate.changed()
+    await mate.drop_files(files)
+
+
+async def _task(mate: FixMate, data: dict[str, Any]) -> Any:
+    key = mate.book.save_task(data["task"], mate.today)
+    await mate.changed()
+    return {"id": key}
+
+
+async def _remove_task(mate: FixMate, data: dict[str, Any]) -> None:
+    mate.book.remove_task(data["id"])
+    await mate.changed()
+
+
+async def _done(mate: FixMate, data: dict[str, Any]) -> None:
+    await mate.done(data["id"], data.get("cost"), data.get("note"), data.get("day"))
+
+
+async def _undo(mate: FixMate, data: dict[str, Any]) -> None:
+    mate.book.undo(data["id"])
+    await mate.changed()
+
+
+async def _later(mate: FixMate, data: dict[str, Any]) -> None:
+    await mate.later(data["id"], int(data.get("days", 7)))
+
+
+async def _remove_file(mate: FixMate, data: dict[str, Any]) -> None:
+    if mate.book.file(data["id"]) is None:
+        raise BookError("gone")
+    mate.book.remove_file(data["id"])
+    await mate.changed()
+    await mate.drop_files([data["id"]])
+
+
+async def _settings(mate: FixMate, data: dict[str, Any]) -> None:
+    mate.book.set_settings(data["settings"])
+    await mate.changed()
+
+
+async def _test(mate: FixMate, data: dict[str, Any]) -> Any:
+    return {"sent": await mate.test()}
+
+
+async def _shop(mate: FixMate, data: dict[str, Any]) -> None:
+    task = mate.book.tasks.get(data["id"])
+    if task is None or not task["needs"] or not mate.book.settings["list"]:
+        raise BookError("list")
+    await mate.shop(task["needs"])
+
+
+ACTIONS: dict[str, Action] = {
+    "thing": _thing,
+    "remove_thing": _remove_thing,
+    "task": _task,
+    "remove_task": _remove_task,
+    "done": _done,
+    "undo": _undo,
+    "later": _later,
+    "remove_file": _remove_file,
+    "settings": _settings,
+    "test": _test,
+    "shop": _shop,
+}
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "fixmate/do",
+        vol.Required("action"): vol.In(list(ACTIONS)),
+        vol.Optional("data", default={}): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_do(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if (mate := _mate(hass)) is None:
+        connection.send_error(msg["id"], "not_loaded", "FixMate is not set up")
+        return
+    try:
+        result = await ACTIONS[msg["action"]](mate, msg["data"])
+    except BookError as err:
+        connection.send_error(msg["id"], str(err), str(err))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        connection.send_error(msg["id"], "invalid", "invalid")
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "failed", str(err))
+    else:
+        connection.send_result(msg["id"], result)
+
+
+# ---- kvitteringer og manualer ----
+
+
+class UploadView(HomeAssistantView):
+    """Tag imod et billede eller en PDF til en ting."""
+
+    url = "/api/fixmate/upload/{thing}"
+    name = "api:fixmate:upload"
+
+    async def post(self, request: web.Request, thing: str) -> web.Response:
+        if (mate := _mate(request.app[KEY_HASS])) is None:
+            return self.json_message("not_loaded", 404)
+        if (request.content_length or 0) > MAX_FILE:
+            return self.json_message("size", 413)
+        data = bytearray()
+        async for chunk in request.content.iter_chunked(65536):
+            data += chunk
+            if len(data) > MAX_FILE:
+                return self.json_message("size", 413)
+        if (mime := file_type(bytes(data))) is None:
+            return self.json_message("type", 415)
+        try:
+            file_id = await mate.add_file(thing, request.query.get("name", ""), bytes(data), mime)
+        except BookError as err:
+            return self.json_message(str(err), 400)
+        except OSError:
+            return self.json_message("failed", 500)
+        return self.json({"id": file_id})
+
+
+class FileView(HomeAssistantView):
+    """Vis en fil. Skærmen åbner den med et underskrevet link, der kun virker kort."""
+
+    url = "/api/fixmate/file/{file_id}"
+    name = "api:fixmate:file"
+
+    async def get(self, request: web.Request, file_id: str) -> web.StreamResponse:
+        mate = _mate(request.app[KEY_HASS])
+        file = mate.book.file(file_id) if mate and FILE_ID.match(file_id) else None
+        if mate is None or file is None:
+            return self.json_message("gone", 404)
+        path = mate.folder / file_id
+        if not await mate.hass.async_add_executor_job(path.is_file):
+            return self.json_message("gone", 404)
+        return web.FileResponse(
+            path,
+            headers={
+                "Content-Type": file["type"],
+                "Content-Disposition": f"inline; filename*=UTF-8''{quote(file['name'])}",
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, max-age=3600",
+            },
+        )
+
+
+# ---- handlinger ----
+
+
+def _register_services(hass: HomeAssistant) -> None:
+    def mate() -> FixMate:
+        if (found := _mate(hass)) is None:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_loaded")
+        return found
+
+    def find(name: str) -> str:
+        """Opgavens id, eller dens navn som på skærmen: "Emhætte: Rens filter"."""
+        book = mate().book
+        if name in book.tasks:
+            return name
+        wanted = name.casefold().strip()
+        open_tasks = [k for k, t in book.tasks.items() if not t["closed"]]
+        found = [k for k in open_tasks if book.title(k).casefold() == wanted] or [
+            k for k in open_tasks if book.tasks[k]["name"].casefold() == wanted
+        ]
+        if len(found) != 1:
+            key = "many" if found else "gone"
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key=key)
+        return found[0]
+
+    async def run(work: Awaitable[None]) -> None:
+        try:
+            await work
+        except BookError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key=str(err)
+            ) from err
+
+    async def mark_done(call: ServiceCall) -> None:
+        data = call.data
+        await run(mate().done(find(data["task"]), data.get("cost"), data.get("note")))
+
+    async def postpone(call: ServiceCall) -> None:
+        await run(mate().later(find(call.data["task"]), call.data["days"]))
+
+    async def get_tasks(call: ServiceCall) -> ServiceResponse:
+        today = mate().today
+        rows = mate().book.public(today)["tasks"]
+        keep = ("id", "title", "due", "days", "needs", "note")
+        return {
+            "tasks": [
+                {k: r[k] for k in keep}
+                for r in rows
+                if r["days"] is not None and r["days"] <= call.data["days"]
+            ]
+        }
+
+    task = {vol.Required("task"): cv.string}
+    days = vol.All(vol.Coerce(int), vol.Range(1, 365))
+    hass.services.async_register(
+        DOMAIN,
+        "mark_done",
+        mark_done,
+        vol.Schema(
+            {
+                **task,
+                vol.Optional("cost"): vol.All(vol.Coerce(float), vol.Range(0, 10_000_000)),
+                vol.Optional("note"): cv.string,
+            }
+        ),
+    )
+    hass.services.async_register(
+        DOMAIN, "postpone", postpone, vol.Schema({**task, vol.Optional("days", default=7): days})
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "get_tasks",
+        get_tasks,
+        vol.Schema(
+            {
+                vol.Optional("days", default=0): vol.All(vol.Coerce(int), vol.Range(0, 3650)),
+            }
+        ),
+        supports_response=SupportsResponse.ONLY,
+    )

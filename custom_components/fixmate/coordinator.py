@@ -1,0 +1,243 @@
+"""FixMate i Home Assistant: gemmer servicebogen, holder øje med følere og sender beskeder."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from .book import Book
+from .const import DONE, EVENT_DONE, FILES, LATER, SIGNAL, STORAGE_KEY, STORAGE_VERSION
+
+_LOGGER = logging.getLogger(__name__)
+MAX_FILE = 10 * 1024 * 1024
+MAGIC = {
+    b"\xff\xd8\xff": "image/jpeg",
+    b"\x89PNG\r\n\x1a\n": "image/png",
+    b"%PDF-": "application/pdf",
+}
+SINGLE = 3  # flere opgaver end det samles i én besked
+SAY = {
+    "due": ("Tid til: {title}", "Time for: {title}"),
+    "done": ("Lavet", "Done"),
+    "later": ("Om en uge", "In a week"),
+    "many": ("{n} opgaver venter", "{n} tasks are waiting"),
+    "ends": ("Garantien på {thing} udløber {day}", "The warranty on {thing} ends {day}"),
+}
+
+type FixMateEntry = ConfigEntry[FixMate]
+
+
+def file_type(data: bytes) -> str | None:
+    """Slå typen op i selve filen. Det, browseren siger, bliver ikke brugt."""
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return next((mime for start, mime in MAGIC.items() if data.startswith(start)), None)
+
+
+class FixMate:
+    def __init__(self, hass: HomeAssistant, entry: FixMateEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.book = Book()
+        self.store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self.folder = Path(hass.config.path(FILES))
+        self._watched: set[str] = set()
+        self._stop_watch: CALLBACK_TYPE | None = None
+
+    async def load(self) -> None:
+        self.book = Book(await self.store.async_load())
+        self.watch()
+        self.entry.async_on_unload(self._unwatch)
+        self.entry.async_on_unload(
+            async_track_time_change(self.hass, self._hourly, minute=0, second=0)
+        )
+        self.entry.async_on_unload(
+            self.hass.bus.async_listen("mobile_app_notification_action", self._pressed)
+        )
+
+    @property
+    def today(self):
+        return dt_util.now().date()
+
+    def say(self, key: str, **values: Any) -> str:
+        danish = (self.hass.config.language or "en").startswith("da")
+        return SAY[key][0 if danish else 1].format(**values)
+
+    async def changed(self) -> None:
+        """Gem, og fortæl det til skærme og enheder."""
+        self.watch()
+        await self.store.async_save(self.book.dump())
+        self.tell()
+
+    @callback
+    def tell(self) -> None:
+        async_dispatcher_send(self.hass, SIGNAL)
+
+    # --- følere ----------------------------------------------------------------------------
+
+    @callback
+    def watch(self) -> None:
+        """Følg de følere, opgaverne bruger, og læs dem med det samme."""
+        wanted = {t["entity"] for t in self.book.tasks.values() if t["entity"]}
+        if wanted != self._watched:
+            self._unwatch()
+            self._watched = wanted
+            if wanted:
+                self._stop_watch = async_track_state_change_event(self.hass, wanted, self._moved)
+        for entity in wanted:
+            self._read(entity)
+
+    @callback
+    def _unwatch(self) -> None:
+        if self._stop_watch:
+            self._stop_watch()
+        self._stop_watch = None
+        self._watched = set()
+
+    def _read(self, entity: str) -> bool:
+        state = self.hass.states.get(entity)
+        try:
+            value = float(state.state) if state else None
+        except ValueError:  # "unavailable" og "unknown" er ikke en måling
+            value = None
+        if value is not None and value != value:  # nan
+            value = None
+        tasks = [k for k, t in self.book.tasks.items() if t["entity"] == entity]
+        return any([self.book.feel(k, value, self.today) for k in tasks])
+
+    async def _moved(self, event: Event[EventStateChangedData]) -> None:
+        if self._read(event.data["entity_id"]):
+            await self.changed()
+
+    # --- beskeder --------------------------------------------------------------------------
+
+    async def _hourly(self, now: datetime) -> None:
+        if dt_util.as_local(now).hour == self.book.settings["hour"]:
+            await self.remind()
+        self.tell()  # efter midnat er der en dag mindre til alt
+
+    async def remind(self) -> None:
+        """Dagens besked. Uden en telefon huskes intet, så den første telefon får det hele."""
+        has = self.hass.services.has_service
+        if not any(has("notify", phone) for phone in self.book.settings["phones"]):
+            return
+        tasks, ending = self.book.news(self.today)
+        if len(tasks) > SINGLE:
+            names = "\n".join(f"• {self.book.title(k)}" for k in tasks[:10])
+            await self._push(self.say("many", n=len(tasks)), names, "fixmate")
+        else:
+            for key in tasks:
+                actions = [
+                    {"action": DONE + key, "title": self.say("done")},
+                    {"action": LATER + key, "title": self.say("later")},
+                ]
+                title = self.say("due", title=self.book.title(key))
+                note = self.book.tasks[key]["note"] or self.book.tasks[key]["needs"] or "FixMate"
+                await self._push(title, note, f"fixmate-{key}", actions)
+        for key in ending:
+            ends = self.book.warranty_ends(key)
+            text = self.say("ends", thing=self.book.things[key]["name"], day=f"{ends:%d.%m.%Y}")
+            await self._push("FixMate", text, f"fixmate-warranty-{key}")
+        if tasks or ending:
+            await self.changed()
+
+    async def test(self) -> int:
+        return await self._push("FixMate", "🔧 ✓", "fixmate-test")
+
+    async def _push(
+        self, title: str, message: str, tag: str, actions: list[dict[str, str]] | None = None
+    ) -> int:
+        """Send til de valgte telefoner. Svarer med, hvor mange der fik den."""
+        data: dict[str, Any] = {"tag": tag, "url": "/fixmate", "clickAction": "/fixmate"}
+        if actions:
+            data["actions"] = actions
+        sent = 0
+        for phone in self.book.settings["phones"]:
+            if not self.hass.services.has_service("notify", phone):
+                continue
+            try:
+                await self.hass.services.async_call(
+                    "notify", phone, {"title": title, "message": message, "data": data}, True
+                )
+                sent += 1
+            except HomeAssistantError as err:
+                _LOGGER.warning("Beskeden til %s kunne ikke sendes: %s", phone, err)
+        return sent
+
+    async def _clear(self, key: str) -> None:
+        for phone in self.book.settings["phones"]:
+            if self.hass.services.has_service("notify", phone):
+                await self.hass.services.async_call(
+                    "notify",
+                    phone,
+                    {"message": "clear_notification", "data": {"tag": f"fixmate-{key}"}},
+                    False,
+                )
+
+    async def _pressed(self, event: Event) -> None:
+        action = str(event.data.get("action") or "")
+        for start, act in ((DONE, self.done), (LATER, self.later)):
+            key = action.removeprefix(start)
+            # Trykket kan komme fra en gammel besked, så opgaven skal stadig vente
+            if key != action and key in self.book.waiting(self.today):
+                await act(key)
+
+    # --- det, man kan gøre -----------------------------------------------------------------
+
+    async def done(self, key: str, cost: Any = None, note: Any = "", day: Any = None) -> None:
+        told = self.book.tasks.get(key, {}).get("told")
+        self.book.done(key, self.today, cost, note, day)
+        self.hass.bus.async_fire(EVENT_DONE, {"task": key, "name": self.book.title(key)})
+        await self.changed()
+        if told:
+            await self._clear(key)
+
+    async def later(self, key: str, days: int = 7) -> None:
+        told = self.book.tasks.get(key, {}).get("told")
+        self.book.later(key, self.today, days)
+        await self.changed()
+        if told:
+            await self._clear(key)
+
+    async def shop(self, text: str) -> None:
+        """Sæt varen på den valgte liste."""
+        await self.hass.services.async_call(
+            "todo",
+            "add_item",
+            {"entity_id": self.book.settings["list"], "item": text},
+            blocking=True,
+        )
+
+    # --- filer -----------------------------------------------------------------------------
+
+    async def add_file(self, thing: str, name: str, data: bytes, mime: str) -> str:
+        self.book.check_file(thing)
+        file_id = self.book.add_file(thing, name, mime)
+        try:
+            await self.hass.async_add_executor_job(self._write, file_id, data)
+        except OSError:
+            self.book.remove_file(file_id)
+            raise
+        await self.changed()
+        return file_id
+
+    def _write(self, file_id: str, data: bytes) -> None:
+        self.folder.mkdir(exist_ok=True)
+        (self.folder / file_id).write_bytes(data)
+
+    async def drop_files(self, ids: list[str]) -> None:
+        def remove() -> None:
+            for file_id in ids:
+                (self.folder / file_id).unlink(missing_ok=True)
+
+        await self.hass.async_add_executor_job(remove)

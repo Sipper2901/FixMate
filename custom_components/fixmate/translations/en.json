@@ -1,0 +1,118 @@
+{
+  "title": "FixMate",
+  "config": {
+    "step": {
+      "user": {
+        "title": "FixMate",
+        "description": "Your home's service log opens in the menu on the left when you press Submit."
+      }
+    }
+  },
+  "entity": {
+    "calendar": {
+      "plan": {
+        "name": "Plan"
+      }
+    },
+    "sensor": {
+      "next": {
+        "name": "Next task",
+        "state_attributes": {
+          "task": {
+            "name": "Task"
+          }
+        }
+      },
+      "waiting": {
+        "name": "Waiting tasks",
+        "unit_of_measurement": "tasks",
+        "state_attributes": {
+          "tasks": {
+            "name": "Tasks"
+          }
+        }
+      }
+    },
+    "todo": {
+      "tasks": {
+        "name": "Tasks"
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "FixMate is not set up"
+    },
+    "gone": {
+      "message": "It no longer exists"
+    },
+    "many": {
+      "message": "Several tasks have that name. Include the thing, e.g. Hood: Clean filter"
+    },
+    "name": {
+      "message": "Enter a name"
+    },
+    "date": {
+      "message": "The date isn't valid"
+    },
+    "number": {
+      "message": "The number isn't valid"
+    },
+    "closed": {
+      "message": "The task is already done"
+    },
+    "when": {
+      "message": "Choose when the task is due"
+    },
+    "full": {
+      "message": "There is no room for more"
+    },
+    "limit": {
+      "message": "Enter the sensor's limit"
+    }
+  },
+  "services": {
+    "mark_done": {
+      "name": "Mark task done",
+      "description": "Adds the task to the history and works out the next time.",
+      "fields": {
+        "task": {
+          "name": "Task",
+          "description": "The name, e.g. \"Hood: Clean filter\"."
+        },
+        "cost": {
+          "name": "Cost",
+          "description": "What it cost."
+        },
+        "note": {
+          "name": "Note",
+          "description": "E.g. who did it."
+        }
+      }
+    },
+    "postpone": {
+      "name": "Postpone task",
+      "description": "Moves the task ahead.",
+      "fields": {
+        "task": {
+          "name": "Task",
+          "description": "The name, e.g. \"Hood: Clean filter\"."
+        },
+        "days": {
+          "name": "Days",
+          "description": "This many days from today."
+        }
+      }
+    },
+    "get_tasks": {
+      "name": "Get tasks",
+      "description": "Answers with the tasks that are due.",
+      "fields": {
+        "days": {
+          "name": "Days ahead",
+          "description": "0 = only those waiting now."
+        }
+      }
+    }
+  }
+}

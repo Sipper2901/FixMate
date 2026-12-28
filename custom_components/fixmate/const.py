@@ -1,0 +1,12 @@
+"""Navne, der bruges flere steder."""
+
+DOMAIN = "fixmate"
+PANEL_URL = "fixmate"
+STATIC_URL = "/fixmate_static"
+STORAGE_KEY = DOMAIN
+STORAGE_VERSION = 1
+FILES = "fixmate"  # mappen i /config med kvitteringer og manualer
+SIGNAL = f"{DOMAIN}_changed"
+EVENT_DONE = f"{DOMAIN}_task_done"
+DONE = "FIXMATE_DONE:"
+LATER = "FIXMATE_LATER:"

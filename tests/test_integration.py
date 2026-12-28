@@ -1,0 +1,152 @@
+"""FixMate i Home Assistant."""
+
+from datetime import timedelta
+
+import pytest
+from homeassistant.core import Context
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
+
+from custom_components.fixmate.const import DOMAIN
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 50
+
+
+@pytest.fixture
+async def entry(hass, hass_storage):
+    await async_setup_component(hass, "homeassistant", {})
+    row = MockConfigEntry(domain=DOMAIN, title="FixMate")
+    row.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(row.entry_id)
+    await hass.async_block_till_done()
+    return row
+
+
+async def test_opsaetning(hass) -> None:
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    done = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+    assert done["type"] == "create_entry"
+
+
+async def ask(client, action, data=None):
+    await client.send_json_auto_id({"type": "fixmate/do", "action": action, "data": data or {}})
+    while (answer := await client.receive_json())["type"] == "event":
+        pass
+    return answer
+
+
+async def test_skaermen_og_enhederne(hass, entry, hass_ws_client) -> None:
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "fixmate/subscribe"})
+    assert (await client.receive_json())["success"]
+    assert (await client.receive_json())["event"]["things"] == []
+    today = dt_util.now().date()
+    tasks = [{"name": "Vask filter", "every": 2, "unit": "months", "next": today.isoformat()}]
+    answer = await ask(client, "thing", {"thing": {"name": "Emhætte"}, "tasks": tasks})
+    assert answer["success"]
+    assert hass.states.get("sensor.fixmate_waiting_tasks").state == "1"
+    assert hass.states.get("sensor.fixmate_next_task").attributes["task"] == "Emhætte: Vask filter"
+    assert hass.states.get("todo.fixmate_tasks").state == "1"
+    assert hass.states.get("calendar.fixmate_plan").state == "on"
+    # En forkert opgave tager ikke en halv ting med
+    bad = await ask(
+        client, "thing", {"thing": {"name": "Ovn"}, "tasks": [{"name": "", "every": 1}]}
+    )
+    assert bad["error"]["code"] == "name" and len(entry.runtime_data.book.things) == 1
+    assert (await ask(client, "thing", {"thing": 3}))["error"]["code"] == "invalid"
+    assert (await ask(client, "shop", {"id": "x"}))["error"]["code"] == "list"
+
+    found = await hass.services.async_call(
+        DOMAIN, "get_tasks", {}, blocking=True, return_response=True
+    )
+    assert [t["title"] for t in found["tasks"]] == ["Emhætte: Vask filter"]
+    data = {"task": "vask filter", "cost": 20}
+    await hass.services.async_call(DOMAIN, "mark_done", data, blocking=True)
+    assert hass.states.get("sensor.fixmate_waiting_tasks").state == "0"
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "mark_done", {"task": "nej"}, blocking=True)
+
+    # Overlever en genstart
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.book.spent(today.year) == 20
+
+
+async def test_huskelisten(hass, entry) -> None:
+    async def call(service, **data):
+        data["entity_id"] = "todo.fixmate_tasks"
+        await hass.services.async_call("todo", service, data, blocking=True)
+
+    await call("add_item", item="Køb pære")
+    book = entry.runtime_data.book
+    (key,) = book.tasks
+    await call("update_item", item="Køb pære", due_date="2030-05-01")
+    assert book.due(key).isoformat() == "2030-05-01"
+    await call("update_item", item="Køb pære", status="completed")
+    assert book.tasks[key]["closed"]
+    events = await hass.services.async_call(
+        "calendar",
+        "get_events",
+        {"entity_id": "calendar.fixmate_plan", "duration": {"days": 5000}},
+        blocking=True,
+        return_response=True,
+    )
+    assert events["calendar.fixmate_plan"]["events"] == []
+
+
+async def test_foeler_og_beskeder(hass, entry) -> None:
+    mate, today = entry.runtime_data, dt_util.now().date()
+    sent = async_mock_service(hass, "notify", "mobile_app_test")
+    hass.states.async_set("sensor.filter", "50")
+    key = mate.book.save_task({"name": "Filter", "entity": "sensor.filter", "limit": 10}, today)
+    mate.book.set_settings({"phones": ["mobile_app_test", "mobile_app_vaek"]})
+    await mate.changed()
+    for value in ("unavailable", "nan", "5"):
+        assert mate.book.waiting(today) == []
+        hass.states.async_set("sensor.filter", value)
+        await hass.async_block_till_done()
+    assert mate.book.waiting(today) == [key]
+    await mate.remind()
+    await mate.remind()
+    assert len(sent) == 1 and "Filter" in sent[0].data["title"]
+    press = {"action": sent[0].data["data"]["actions"][0]["action"]}
+    hass.bus.async_fire("mobile_app_notification_action", press, context=Context())
+    await hass.async_block_till_done()
+    assert len(mate.book.tasks[key]["history"]) == 1
+    assert sent[-1].data["message"] == "clear_notification"
+    # Et tryk mere på den gamle besked gør ingenting
+    hass.bus.async_fire("mobile_app_notification_action", press)
+    await hass.async_block_till_done()
+    assert len(mate.book.tasks[key]["history"]) == 1
+
+    for n in range(5):
+        day = (today - timedelta(days=n)).isoformat()
+        mate.book.save_task({"name": f"Nr. {n}", "next": day}, today)
+    before = len(sent)
+    await mate.remind()
+    assert len(sent) == before + 1 and "5" in sent[-1].data["title"]
+
+
+async def test_filer(hass, entry, hass_client, hass_client_no_auth, tmp_path) -> None:
+    mate = entry.runtime_data
+    mate.folder = tmp_path / "fixmate"
+    thing = mate.book.save_thing({"name": "Ovn"})
+    client = await hass_client()
+    up = f"/api/fixmate/upload/{thing}?name=b%C3%B8n.png"
+    assert (await client.post(up, data=b"<html>")).status == 415
+    assert (await client.post("/api/fixmate/upload/nej", data=PNG)).status == 400
+    answer = await client.post(up, data=PNG)
+    assert answer.status == 200
+    file = (await answer.json())["id"]
+    page = await client.get(f"/api/fixmate/file/{file}")
+    assert page.status == 200 and await page.read() == PNG
+    assert page.headers["Content-Type"] == "image/png"
+    stranger = await hass_client_no_auth()
+    assert (await stranger.get(f"/api/fixmate/file/{file}")).status == 401
+    assert (await stranger.post(up, data=PNG)).status == 401
+    assert (await client.get("/api/fixmate/file/..%2f..%2fsecrets.yaml")).status in (400, 404)
+    await mate.drop_files(mate.book.remove_thing(thing))
+    assert not list(mate.folder.iterdir())
+    assert (await client.get(f"/api/fixmate/file/{file}")).status == 404
