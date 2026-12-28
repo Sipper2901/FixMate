@@ -65,12 +65,16 @@ class FixMateTodo(FixMateEntity, TodoListEntity):
         if item.status == TodoItemStatus.COMPLETED:
             await self.mate.done(key)
             return
-        due = book.due(key)
+        due, task = book.due(key), book.tasks[key]
+        fields = {}
         if item.due and (not due or item.due.isoformat()[:10] != due.isoformat()):
-            task = book.tasks[key]
+            fields["next"] = item.due.isoformat()[:10]
+        if item.summary and item.summary != (title := book.title(key)):
+            # Listen viser "Ovn: Rens", men opgaven hedder kun "Rens"
+            fields["name"] = item.summary.removeprefix(title.removesuffix(task["name"]))
+        if fields:
             try:
-                fields = {**task, "id": key, "next": item.due.isoformat()[:10]}
-                book.save_task(fields, self.mate.today)
+                book.save_task({**task, "id": key, **fields}, self.mate.today)
             except BookError as err:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN, translation_key=str(err)

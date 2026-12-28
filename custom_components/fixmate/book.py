@@ -360,7 +360,7 @@ class Book:
         unit = raw.get("unit") if raw.get("unit") in UNITS else "months"
         if every is not None and (every < 1 or every != int(every)):
             raise BookError("number")
-        if every and unit == "years" and every > 50:
+        if every and every > {"years": 50, "months": 600}.get(unit, 3650):
             raise BookError("number")
         entity = _text(raw.get("entity"), 255)
         limit = _number(raw.get("limit"), 1e9, -1e9) if entity else None
@@ -386,7 +386,10 @@ class Book:
             "history": old.get("history", []),
             "since": old.get("since") if entity == old.get("entity") else None,
             "muted": bool(old.get("muted")) and entity == old.get("entity"),
-            "kept": None,
+            # Udsat fra føleren: den rigtige dato huskes stadig, når kun navnet bliver rettet
+            "kept": old.get("kept")
+            if due == old.get("next") and entity == old.get("entity")
+            else None,
             "told": old.get("told") if due == old.get("next") else None,
         }
         key = key or new_id()

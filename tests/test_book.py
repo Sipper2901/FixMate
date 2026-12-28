@@ -261,3 +261,20 @@ def test_data_fra_foerste_udgave() -> None:
     assert book.ends(a) == {"claims": date(2028, 1, 1), "warranty": None}
     assert book.ends(b)["warranty"] == date(2031, 1, 1)
     assert Book(book.dump()).dump() == book.dump()
+
+
+def test_udsat_foeler_husker_sin_dato_naar_navnet_rettes() -> None:
+    book = Book()
+    raw = {"name": "Filter", "entity": "sensor.f", "limit": 80, "above": True, "every": 6}
+    key = book.save_task(raw, DAY)
+    usual = book.due(key)
+    book.feel(key, 90, DAY)
+    book.later(key, DAY)
+    book.save_task({**book.tasks[key], "id": key, "name": "Nyt filter"}, DAY)
+    assert book.feel(key, 20, DAY) and book.due(key) == usual
+
+
+def test_saa_mange_maaneder_at_backuppen_ikke_kunne_laeses() -> None:
+    book = Book()
+    with pytest.raises(BookError, match="number"):
+        book.save_task({"name": "x", "every": 601, "unit": "months"}, DAY)

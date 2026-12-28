@@ -150,6 +150,8 @@ class FixMate:
             names = "\n".join(f"• {self.book.title(k)}" for k in tasks[:10])
             await self._push(self.say("many", n=len(tasks)), names, "fixmate")
         else:
+            # Alle tekster laves først, for en opgave kan blive fjernet, mens der sendes
+            rows = []
             for key in tasks:
                 actions = [
                     {"action": DONE + key, "title": self.say("done")},
@@ -157,8 +159,12 @@ class FixMate:
                 ]
                 title = self.say("due", title=self.book.title(key))
                 note = self.book.tasks[key]["note"] or self.book.tasks[key]["needs"] or "FixMate"
-                await self._push(title, note, f"fixmate-{key}", actions)
+                rows.append((title, note, f"fixmate-{key}", actions))
+            for row in rows:
+                await self._push(*row)
         for key, what in ending:
+            if key not in self.book.things:
+                continue
             day = self.book.ends(key)[what]
             text = self.say(what, thing=self.book.things[key]["name"], day=f"{day:%d.%m.%Y}")
             if self.book.things[key][what] is None:

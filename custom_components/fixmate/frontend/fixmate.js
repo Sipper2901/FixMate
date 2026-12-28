@@ -906,7 +906,7 @@ class FixMateCard extends Base {
 
   act(act, data, el) {
     if (super.act(act, data, el)) return true;
-    history.pushState(null, "", "/fixmate");
+    history.pushState(null, "", act === "thing" ? `/fixmate?thing=${encodeURIComponent(data.id)}` : "/fixmate");
     window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
     return true;
   }

@@ -266,3 +266,14 @@ async def test_backup_der_ikke_dur(
     assert (await guest.post("/api/fixmate/backup", data=b"")).status == 401
     ws = await hass_ws_client(hass, hass_read_only_access_token)
     assert (await ask(ws, "import", {"how": "replace"}))["error"]["code"] == "admin"
+
+
+async def test_nyt_navn_i_huskelisten(hass, entry) -> None:
+    mate, today = entry.runtime_data, dt_util.now().date()
+    oven = mate.book.save_thing({"name": "Ovn"})
+    key = mate.book.save_task({"name": "Rens", "thing": oven, "next": today.isoformat()}, today)
+    await mate.changed()
+    await hass.async_block_till_done()
+    data = {"entity_id": "todo.fixmate_tasks", "item": key, "rename": "Ovn: Rens grundigt"}
+    await hass.services.async_call("todo", "update_item", data, blocking=True)
+    assert mate.book.title(key) == "Ovn: Rens grundigt"
