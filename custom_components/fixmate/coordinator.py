@@ -8,17 +8,29 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import backup
-from .book import Book, BookError
-from .const import DONE, EVENT_DONE, FILES, LATER, SIGNAL, STORAGE_KEY, STORAGE_VERSION
+from . import backup, mates
+from .book import COUNTER, Book, BookError
+from .const import (
+    DOMAIN,
+    DONE,
+    EVENT_DONE,
+    FILES,
+    LATER,
+    PANEL_URL,
+    SIGNAL,
+    STORAGE_KEY,
+    STORAGE_VERSION,
+)
 
 _LOGGER = logging.getLogger(__name__)
 MAX_FILE = backup.MAX_FILE
@@ -39,6 +51,14 @@ SAY = {
         "You can claim faults on {thing} until {day}",
     ),
     "guess": (" (skøn)", " (estimate)"),
+    "covered": (
+        "Du kan stadig reklamere indtil {day}. Find kvitteringen frem.",
+        "You can still make a claim until {day}. Find the receipt.",
+    ),
+    "covered_warranty": (
+        "Der er garanti indtil {day}. Find kvitteringen frem.",
+        "It is under warranty until {day}. Find the receipt.",
+    ),
 }
 
 type FixMateEntry = ConfigEntry[FixMate]
@@ -61,6 +81,8 @@ class FixMate:
         self._import: tuple[Path, datetime] | None = None  # en backup, der er set, men ikke valgt
         self._watched: set[str] = set()
         self._stop_watch: CALLBACK_TYPE | None = None
+        self._shopping = False
+        self._shop_again = dt_util.utcnow()
 
     async def load(self) -> None:
         self.book = Book(await self.store.async_load(), self.hass.config.country or "DK")
@@ -73,6 +95,8 @@ class FixMate:
         self.entry.async_on_unload(
             self.hass.bus.async_listen("mobile_app_notification_action", self._pressed)
         )
+        for signal in (mates.APPS, mates.NEWS):
+            self.entry.async_on_unload(async_dispatcher_connect(self.hass, signal, self._mates))
 
     @property
     def today(self):
@@ -85,12 +109,181 @@ class FixMate:
     async def changed(self) -> None:
         """Gem, og fortæl det til skærme og enheder."""
         self.watch()
+        self.count()
         await self.store.async_save(self.book.dump())
         self.tell()
+        self.buy()
 
     @callback
     def tell(self) -> None:
         async_dispatcher_send(self.hass, SIGNAL)
+        mates.news(self.hass, DOMAIN)
+
+    # --- de andre Mate-apps ----------------------------------------------------------------
+
+    @callback
+    def join(self) -> None:
+        self.entry.async_on_unload(
+            mates.join(
+                self.hass,
+                DOMAIN,
+                "FixMate",
+                f"/{PANEL_URL}",
+                today=self.for_today,
+                task=self.mate_task,
+                thing=self.mate_thing,
+            )
+        )
+
+    def for_today(self) -> list[dict[str, Any]]:
+        rows = []
+        for key in self.book.waiting(self.today):
+            task = self.book.tasks[key]
+            thing = self.book.things.get(task["thing"]) or {}
+            rows.append(
+                {
+                    "id": key,
+                    "icon": "🔧",
+                    "text": self.book.title(key),
+                    "note": task["needs"] or task["note"],
+                    "level": "now",
+                    "url": f"/{PANEL_URL}" + (f"?thing={task['thing']}" if thing else ""),
+                    "devices": [thing["device"]] if thing.get("device") else [],
+                }
+            )
+        return rows
+
+    async def mate_task(self, data: dict[str, Any]) -> dict[str, Any]:
+        """En anden app har set en fejl. Opgaven kommer på tingen, og garantien står med."""
+        registry = er.async_get(self.hass)
+        entities = [registry.async_get(e) for e in data.get("entities") or []]
+        devices = [e.device_id for e in entities if e and e.device_id]
+        thing = self.book.match(str(data.get("thing") or ""), devices)
+        note = str(data.get("note") or "")
+        ends = self.book.ends(thing) if thing else {}
+        for what, text in (("claims", "covered"), ("warranty", "covered_warranty")):
+            if (day := ends.get(what)) and day >= self.today:
+                note = f"{note} {self.say(text, day=f'{day:%d.%m.%Y}')}".strip()
+                break
+        name = str(data["name"])
+        if not thing and data.get("thing"):  # tingen er her ikke, så navnet skal stå på opgaven
+            name = f"{data['thing']}: {name}"
+        key, new = self.book.ask_for(
+            str(data.get("ref") or ""), name[:80], note[:1000], thing, self.today
+        )
+        if new:
+            await self.changed()
+        return {"id": key, "new": new, "thing": thing}
+
+    async def mate_thing(self, data: dict[str, Any], file: bytes | None = None) -> dict[str, Any]:
+        """Noget købt i en anden app. Kvitteringen kommer med, når den kan læses."""
+        fields = ("name", "price", "shop", "bought", "kind")
+        thing = self.book.save_thing({k: data[k] for k in fields if data.get(k) is not None})
+        await self.changed()
+        if file and len(file) <= MAX_FILE and (mime := file_type(file)):
+            try:
+                await self.add_file(thing, str(data.get("file_name") or ""), file, mime)
+            except (BookError, OSError) as err:
+                _LOGGER.warning("Kvitteringen kunne ikke gemmes: %s", err)
+        return {"id": thing, "url": f"/{PANEL_URL}?thing={thing}"}
+
+    @callback
+    def _mates(self, domain: str = "") -> None:
+        """En app er kommet, gået eller har nyt. Kun tællerne er vigtige her."""
+        if domain == DOMAIN:
+            return
+        if self.count():
+            self.hass.async_create_task(self.changed(), eager_start=False)
+        elif not domain:
+            async_dispatcher_send(self.hass, SIGNAL)
+            self.buy()
+
+    def counters(self) -> dict[str, dict[str, Any]]:
+        """Alt, de andre apps tæller: "wattmate:<maskine>:runs" -> navn og stand."""
+        found = {}
+        for domain, rows in mates.ask(self.hass, "counts", DOMAIN).items():
+            for row in rows:
+                key = f"{domain}:{row.get('id')}:{row.get('unit')}"
+                value = row.get("value")
+                if COUNTER.match(key) and isinstance(value, int | float) and value >= 0:
+                    found[key] = {**row, "id": key, "app": domain}
+        return found
+
+    @callback
+    def count(self) -> bool:
+        if not any(t["count"] for t in self.book.tasks.values()):
+            return False
+        now = self.counters()
+        return any(
+            [
+                self.book.counted(k, now[t["count"]]["value"], self.today)
+                for k, t in list(self.book.tasks.items())
+                if t["count"] in now
+            ]
+        )
+
+    def public(self) -> dict[str, Any]:
+        return {
+            **self.book.public(self.today),
+            "mates": mates.apps(self.hass, DOMAIN),
+            "counters": list(self.counters().values()),
+            "can_shop": self.can_shop,
+        }
+
+    # --- indkøb ----------------------------------------------------------------------------
+
+    @property
+    def can_shop(self) -> bool:
+        """Den liste, man selv har valgt, eller MenuMates fælles."""
+        return bool(self.book.settings["list"]) or mates.has(self.hass, "menumate", "shop")
+
+    @callback
+    def buy(self) -> None:
+        """Det, de næste opgaver skal bruge, kommer selv på listen."""
+        ready = self.book.settings["auto_shop"] and self.can_shop and not self._shopping
+        if not ready or dt_util.utcnow() < self._shop_again:
+            return
+        if keys := self.book.buy(self.today):
+            self._shopping = True
+            self.entry.async_create_background_task(self.hass, self._buy(keys), "fixmate shop")
+
+    async def _buy(self, keys: list[str]) -> None:
+        bought = False
+        try:
+            there = await self._on_list()
+            for key in keys:
+                task = self.book.tasks.get(key)
+                if task is None:
+                    continue
+                text = task["needs"]
+                if text.casefold() in there or await self.shop(text, quiet=True):
+                    there.add(text.casefold())
+                    task["shopped"] = bought = True
+                else:  # listen svarer ikke, så vent lidt med at prøve igen
+                    self._shop_again = dt_util.utcnow() + timedelta(hours=1)
+                    break
+        finally:
+            self._shopping = False
+        if bought:
+            await self.store.async_save(self.book.dump())
+            self.tell()
+
+    async def _on_list(self) -> set[str]:
+        """Det, der allerede står på den valgte liste. MenuMate holder selv øje med sin."""
+        if not (entity := self.book.settings["list"]):
+            return set()
+        try:
+            answer = await self.hass.services.async_call(
+                "todo",
+                "get_items",
+                {"entity_id": entity, "status": "needs_action"},
+                blocking=True,
+                return_response=True,
+            )
+        except (HomeAssistantError, vol.Invalid):
+            return set()
+        rows = ((answer or {}).get(entity) or {}).get("items") or []
+        return {str(r.get("summary") or "").casefold() for r in rows}
 
     # --- følere ----------------------------------------------------------------------------
 
@@ -135,9 +328,11 @@ class FixMate:
             await self.remind()
         if self._import and now - self._import[1] > timedelta(hours=1):
             await self.forget_import()
-        if gone := self.book.drop_loose(self.today):
+        gone = self.book.drop_loose(self.today)
+        if gone or self.count():
             await self.changed()
             await self.drop_files(gone)
+        self.buy()
         self.tell()  # efter midnat er der en dag mindre til alt
 
     async def remind(self) -> None:
@@ -231,14 +426,26 @@ class FixMate:
         if told:
             await self._clear(key)
 
-    async def shop(self, text: str) -> None:
-        """Sæt varen på den valgte liste."""
-        await self.hass.services.async_call(
-            "todo",
-            "add_item",
-            {"entity_id": self.book.settings["list"], "item": text},
-            blocking=True,
-        )
+    async def shop(self, text: str, quiet: bool = False) -> bool:
+        """Sæt varen på den valgte liste eller på MenuMates."""
+        if not self.book.settings["list"]:
+            done = await mates.call(self.hass, "menumate", "shop", "FixMate", text)
+            if not done and not quiet:
+                raise BookError("failed")
+            return bool(done)
+        try:
+            await self.hass.services.async_call(
+                "todo",
+                "add_item",
+                {"entity_id": self.book.settings["list"], "item": text},
+                blocking=True,
+            )
+        except (HomeAssistantError, vol.Invalid) as err:
+            if not quiet:
+                raise
+            _LOGGER.warning("%s kunne ikke komme på listen: %s", text, err)
+            return False
+        return True
 
     # --- filer -----------------------------------------------------------------------------
 
