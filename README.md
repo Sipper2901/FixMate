@@ -19,6 +19,7 @@
 - 🔎 **Skøn ud fra butikken.** FixMate kender over 250 butikker i Danmark og udlandet. Du kan altid vælge en anden længde på hver ting.
 - ✨ **Lad en AI læse kvitteringen**, hvis du vil. Den udfylder dato, butik, pris, model og serienummer, når det står der. Du ser det efter, før det bliver gemt. Den kan også læse kvitteringer, der allerede ligger på en ting.
 - 💾 **Eksport og import.** Hent alt som én fil, også kvitteringer og manualer. Når du henter den ind, kan du tilføje det, du mangler, eller erstatte alt.
+- 🎨 **Dit eget udseende.** Tryk på paletten øverst, og vælg farve, stil og lys eller mørk. Det følger dig på alle skærme.
 - 🏠 **RoomMate.** Vælg en enhed på tingen, så viser [RoomMate](https://github.com/Sipper2901/RoomMate) 0.9.0 købsdato og garanti, når du trykker på den.
 - 📖 **Historik og pris**, så du kan se, hvad service har kostet i år.
 - 🛒 **Skal bruge.** Sæt filteret på din indkøbsliste med ét tryk.

@@ -1,4 +1,5 @@
 // FixMates side og kort. Al data kommer fra Home Assistant; her bliver det kun vist.
+import { dress, lookCss, lookTitle, openLook, wear } from "./look.js";
 import { COUNTRIES, KINDS, TEXT, UNITS, every, guessKind, say, when } from "./text.js";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -10,12 +11,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--fm); outline-offset: 2px; }
 .page { min-height: 100vh; background: var(--primary-background-color, #f4f4f4); padding-bottom: 40px; }
-header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 10px 12px; padding-top: max(10px, env(safe-area-inset-top)); background: var(--fm); color: #fff; }
+header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 10px 12px; padding-top: max(10px, env(safe-area-inset-top)); background: var(--fm); color: var(--on, #fff); }
 header h1 { margin: 0; font-size: 1.2rem; flex: 1; }
 header button { width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent; font-size: 1.3rem; }
 nav { display: flex; gap: 8px; padding: 12px; max-width: 900px; margin: 0 auto; }
 nav button { flex: 1; min-height: 44px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
-nav button.on { background: var(--fm); border-color: var(--fm); color: #fff; font-weight: 600; }
+nav button.on { background: var(--fm); border-color: var(--fm); color: var(--on, #fff); font-weight: 600; }
 main { max-width: 900px; margin: 0 auto; padding: 0 12px; }
 h2 { font-size: 1rem; margin: 22px 2px 8px; }
 h3 { font-size: .95rem; margin: 18px 0 6px; }
@@ -31,20 +32,20 @@ small, .sub { color: var(--secondary-text-color); font-size: .85rem; }
 .link { min-height: 44px; border: 0; background: none; padding: 0; text-align: left; }
 .ico { font-size: 1.6rem; }
 .btn { min-height: 44px; padding: 8px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }
-.btn.go { background: var(--fm); border-color: var(--fm); color: #fff; font-weight: 600; }
-.btn.bad { color: #b3261e; }
+.btn.go { background: var(--fm); border-color: var(--fm); color: var(--on, #fff); font-weight: 600; }
+.btn.bad { color: color-mix(in srgb, #b3261e 62%, var(--primary-text-color, #222)); }
 .btn:disabled { opacity: .5; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .tile { padding: 12px; text-align: left; overflow-wrap: anywhere; }
 .tile b, .tile small { display: block; }
-.tile .late { color: #b35c00; font-weight: 600; }
+.tile .late { color: color-mix(in srgb, #b35c00 62%, var(--primary-text-color, #222)); font-weight: 600; }
 .cover { padding: 12px; margin: 10px 0; border-radius: 14px; background: var(--fm-soft); line-height: 1.7; }
-.cover .warn { color: #b35c00; font-weight: 600; }
+.cover .warn { color: color-mix(in srgb, #b35c00 62%, var(--primary-text-color, #222)); font-weight: 600; }
 .cover .old { opacity: .65; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
 .chips button { min-height: 40px; padding: 4px 12px; border-radius: 20px; border: 1px solid var(--line); background: var(--card); }
-.chips button.on { background: var(--fm); border-color: var(--fm); color: #fff; }
+.chips button.on { background: var(--fm); border-color: var(--fm); color: var(--on, #fff); }
 .pick { max-height: 40vh; overflow-y: auto; margin-top: 8px; padding: 0 10px; border: 1px solid var(--line); border-radius: 12px; }
 .pick label.check { border-bottom: 1px solid var(--line); padding: 4px 0; }
 .pick label.check:last-child { border: 0; }
@@ -54,7 +55,7 @@ small, .sub { color: var(--secondary-text-color); font-size: .85rem; }
 .file input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
 .line { margin-top: 10px; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: 12px; }
 .empty { padding: 24px 16px; text-align: center; }
-dialog { width: min(560px, 100vw); max-width: 100vw; max-height: 92vh; border: 0; border-radius: 20px; padding: 0; background: var(--card); color: inherit; }
+dialog { width: min(560px, 100%); max-width: 100%; max-height: 92%; border: 0; border-radius: 20px; padding: 0; background: var(--card); color: inherit; }
 dialog::backdrop { background: #0008; }
 .box { padding: 18px 16px; }
 .head { display: flex; align-items: center; gap: 10px; }
@@ -66,7 +67,7 @@ label.check { display: flex; gap: 10px; align-items: center; min-height: 44px; m
 label.check input { width: 22px; min-height: 22px; margin: 0; flex: none; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .facts { margin: 10px 0; line-height: 1.6; overflow-wrap: anywhere; }
-.err { min-height: 1.4em; margin: 8px 0 0; color: #b3261e; }
+.err { min-height: 1.4em; margin: 8px 0 0; color: color-mix(in srgb, #b3261e 62%, var(--primary-text-color, #222)); }
 summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; margin-top: 8px; }
 summary::before { content: "▸"; margin-right: 8px; }
 details[open] > summary::before { content: "▾"; }
@@ -99,7 +100,7 @@ class Base extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${CSS}</style><div id="main"></div><dialog></dialog><div id="toast" role="status"></div>`;
+    this.shadowRoot.innerHTML = `<style>${CSS}${lookCss("--fm")}</style><div id="main"></div><dialog></dialog><div id="toast" role="status"></div>`;
     this.main = this.shadowRoot.getElementById("main");
     this.dialog = this.shadowRoot.querySelector("dialog");
     this.shadowRoot.addEventListener("click", (e) => {
@@ -138,6 +139,7 @@ class Base extends HTMLElement {
 
   connect() {
     if (!this._hass || !this.isConnected || this.stop) return;
+    wear(this, "fixmate", this._hass, (look) => dress(this, look, "--fm"));
     this.draw();
     this.stop = this._hass.connection.subscribeMessage((data) => {
       this.data = data;
@@ -305,6 +307,7 @@ class FixMatePanel extends Base {
     const body = !this.data ? `<div class="empty">${this.t(this.failed ? "off" : "loading")}</div>` : this.tab === "overview" ? this.overview() : this.list();
     this.main.innerHTML = `<div class="page"><header>
         <button data-act="menu" aria-label="${this.t("menu")}">☰</button><h1>🔧 FixMate</h1>
+        <button data-act="look" aria-label="${esc(lookTitle(this._hass))}" title="${esc(lookTitle(this._hass))}">🎨</button>
         ${this.data ? `<button data-act="settings" aria-label="${this.t("settings")}">⚙️</button>` : ""}</header>
       <nav>${["overview", "things"].map((k) => `<button class="${this.tab === k ? "on" : ""}" data-act="tab" data-id="${k}" aria-pressed="${this.tab === k}">${this.t(k)}</button>`).join("")}</nav>
       <main>${body}</main></div>`;
@@ -385,6 +388,7 @@ class FixMatePanel extends Base {
       this.tab = id;
       this.draw();
     } else if (act === "settings") this.settings();
+    else if (act === "look") openLook(this._hass, "fixmate", { accent: "#2f7d6d" });
     else if (act === "new-thing") this.thingForm({});
     else if (act === "edit-thing") this.thingForm(this.thing(id));
     else if (act === "thing") this.sheet(id);
