@@ -22,8 +22,8 @@
 
 ## Installation
 
-1. [Open FixMate in HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=Sipper2901&repository=FixMate&category=integration) and press **Download**. Requires Home Assistant 2026.2 or later.
-2. Restart Home Assistant.
+1. Open Marketplace (formerly HACS) in Home Assistant, tap the three dots and choose **Custom repositories**.
+2. Add `https://github.com/Sipper2901/FixMate` as an **Integration**, download FixMate and restart. Requires Home Assistant 2026.2 or later.
 3. Go to **Settings → Devices & services → Add integration** and choose **FixMate**.
 4. Open **FixMate** in the menu and choose phones under the cog. Tap *Send a test*.
 

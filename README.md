@@ -22,8 +22,8 @@
 
 ## Installation
 
-1. [Åbn FixMate i HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=Sipper2901&repository=FixMate&category=integration), og tryk **Download**. Kræver Home Assistant 2026.2 eller nyere.
-2. Genstart Home Assistant.
+1. Åbn Marketplace (tidligere HACS) i Home Assistant, tryk på de tre prikker, og vælg **Brugerdefinerede repositories**.
+2. Tilføj `https://github.com/Sipper2901/FixMate` som **Integration**, hent FixMate, og genstart. Kræver Home Assistant 2026.2 eller nyere.
 3. Gå til **Indstillinger → Enheder og tjenester → Tilføj integration**, og vælg **FixMate**.
 4. Åbn **FixMate** i menuen, og vælg telefoner under tandhjulet. Tryk *Send en test*.
 
