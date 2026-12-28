@@ -41,6 +41,15 @@ Garantien står som ukendt, medmindre butikken har en fast garanti på varen, fx
 
 **Det er et skøn og ikke juridisk rådgivning.** Det, der står på kvitteringen og hos butikken, gælder. Handler du på en udenlandsk netbutik, der sælger til danskere, gælder de danske regler som regel. Vælg så Danmark under *Købt i*. Læs mere hos [Forbrugerrådet Tænk](https://taenk.dk) og [Forbruger Europa](https://www.forbrugereuropa.dk).
 
+## Sammen med de andre Mate-apps
+
+- 🛒 **[MenuMate](https://github.com/Sipper2901/MenuMate):** *Skal bruge* kan selv komme på indkøbslisten, når en opgave skal laves. En kvittering i MenuMate kan gemmes på en ting med ét tryk.
+- 🔁 **[WattMate](https://github.com/Sipper2901/WattMate)** og **[PrintMate](https://github.com/Sipper2901/PrintMate):** Service efter forbrug, fx afkalkning efter 50 vaske eller smøring efter 200 printtimer.
+- ⚠️ **[WattMate](https://github.com/Sipper2901/WattMate)** ser, når en maskine bruger meget mere strøm end normalt. Så kommer der en opgave, og reklamation eller garanti står i den.
+- 📦 **[PostMate](https://github.com/Sipper2901/PostMate):** Er der en ny ting i pakken, åbner FixMate med navnet udfyldt.
+
+Du behøver ikke de andre apps. Er en af dem ikke installeret, vises det, der hører til den, slet ikke.
+
 ## Installation
 
 1. Åbn Marketplace (tidligere HACS) i Home Assistant, tryk på de tre prikker, og vælg **Brugerdefinerede repositories**.

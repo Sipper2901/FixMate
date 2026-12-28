@@ -73,6 +73,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FixMateEntry) -> bool:
     entry.async_on_unload(lambda: frontend.remove_extra_js_url(hass, url))
     hass.data[DOMAIN]["mate"] = mate
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    mate.join()
     mate.tell()  # skærme, der allerede er åbne, får servicebogen nu
     return True
 
@@ -102,8 +103,7 @@ def ws_subscribe(
     @callback
     def send() -> None:
         if mate := _mate(hass):
-            data = mate.book.public(mate.today)
-            connection.send_message(websocket_api.event_message(msg["id"], data))
+            connection.send_message(websocket_api.event_message(msg["id"], mate.public()))
 
     connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL, send)
     connection.send_result(msg["id"])
@@ -225,9 +225,11 @@ async def _test(mate: FixMate, data: dict[str, Any]) -> Any:
 
 async def _shop(mate: FixMate, data: dict[str, Any]) -> None:
     task = mate.book.tasks.get(data["id"])
-    if task is None or not task["needs"] or not mate.book.settings["list"]:
+    if task is None or not task["needs"] or not mate.can_shop:
         raise BookError("list")
     await mate.shop(task["needs"])
+    task["shopped"] = True
+    await mate.changed()
 
 
 ACTIONS: dict[str, Action] = {

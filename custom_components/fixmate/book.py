@@ -26,7 +26,14 @@ KINDS = (
     "ventilation", "heatpump", "heating", "smoke", "bathroom", "roof", "garden", "car", "bike",
     "computer", "printer3d", "tool", "tv", "light", "sensor", "phone", "furniture",
 )  # fmt: skip
-SETTINGS: dict[str, Any] = {"phones": [], "hour": 17, "list": "", "ai": ""}
+SETTINGS: dict[str, Any] = {"phones": [], "hour": 17, "list": "", "ai": "", "auto_shop": True}
+SHOP_AHEAD = 14  # dage før opgaven, hvor det, den skal bruge, kommer på indkøbslisten
+COUNTER = re.compile(r"^[a-z]{1,20}:[\w-]{1,60}:(runs|hours)$")  # app:maskine:hvad der tælles
+# Det på en opgave, der er kommet til siden, så en ældre servicebog stadig kan læses
+LATER_FIELDS: dict[str, Any] = {
+    "count": "", "count_name": "", "per": None, "from": None, "used": None, "ref": "",
+    "shopped": False,
+}  # fmt: skip
 
 
 class BookError(ValueError):
@@ -103,6 +110,7 @@ def _state(raw: Mapping[str, Any]) -> dict[str, Any]:
         **_progress(raw),
         "next": _day(raw["next"]),
         "closed": bool(raw["closed"]),
+        "ref": _text(raw.get("ref"), 120),
         "history": history,
     }
 
@@ -114,6 +122,9 @@ def _progress(raw: Mapping[str, Any]) -> dict[str, Any]:
         "told": _day(raw.get("told")),
         "muted": bool(raw.get("muted")),
         "kept": {"next": _day(kept["next"])} if kept else None,
+        "from": _number(raw.get("from"), 1e9),
+        "used": _number(raw.get("used"), 1e9),
+        "shopped": bool(raw.get("shopped")),
     }
 
 
@@ -132,6 +143,7 @@ class Book:
                 if thing["warranty"] == 24:
                     thing["warranty"] = None
                 thing.update(claims=None, country="", warned=[])
+        self.tasks = {k: {**LATER_FIELDS, **t} for k, t in self.tasks.items()}
 
     def dump(self) -> dict[str, Any]:
         return {
@@ -360,16 +372,22 @@ class Book:
         unit = raw.get("unit") if raw.get("unit") in UNITS else "months"
         if every is not None and (every < 1 or every != int(every)):
             raise BookError("number")
-        if every and unit == "years" and every > 50:
+        if every and every > {"years": 50, "months": 600}.get(unit, 3650):
             raise BookError("number")
         entity = _text(raw.get("entity"), 255)
         limit = _number(raw.get("limit"), 1e9, -1e9) if entity else None
         if entity and limit is None:
             raise BookError("limit")
+        count = "" if entity else str(raw.get("count") or "")
+        per = _number(raw.get("per"), 1_000_000, 1) if count else None
+        if count and (not COUNTER.match(count) or per is None):
+            raise BookError("limit")
+        same = bool(count) and count == old.get("count")
+        source = (entity, count) == (old.get("entity"), old.get("count"))
         due = _day(raw.get("next"))
         if due is None and every:
             due = add(today, int(every), unit).isoformat()
-        if due is None and not entity:
+        if due is None and not entity and not count:
             raise BookError("when")
         row = {
             "thing": thing,
@@ -380,13 +398,21 @@ class Book:
             "entity": entity,
             "limit": limit,
             "above": bool(raw.get("above")),
+            "count": count,
+            "count_name": _text(raw.get("count_name"), 120) if count else "",
+            "per": per,
+            "from": old.get("from") if same else None,
+            "used": old.get("used") if same else None,
+            "ref": old.get("ref", ""),
+            "shopped": bool(old.get("shopped")) and raw.get("needs") == old.get("needs"),
             "needs": _text(raw.get("needs"), 120),
             "note": str(raw.get("note") or "").strip()[:1000],
             "closed": bool(old.get("closed")) and due == old.get("next"),
             "history": old.get("history", []),
-            "since": old.get("since") if entity == old.get("entity") else None,
-            "muted": bool(old.get("muted")) and entity == old.get("entity"),
-            "kept": None,
+            "since": old.get("since") if source and per == old.get("per") else None,
+            "muted": bool(old.get("muted")) and source,
+            # Udsat fra føleren: den rigtige dato huskes stadig, når kun navnet bliver rettet
+            "kept": old.get("kept") if due == old.get("next") and source else None,
             "told": old.get("told") if due == old.get("next") else None,
         }
         key = key or new_id()
@@ -413,18 +439,22 @@ class Book:
         if on > today:
             raise BookError("date")
         price = _number(cost, 10_000_000)
-        before = {k: task[k] for k in ("next", "since", "muted", "told", "kept")}
+        fields = ("next", "since", "muted", "told", "kept", "from", "used", "shopped")
+        before = {k: task[k] for k in fields}
         row = {"day": on.isoformat(), "cost": price, "note": _text(note, 300), "before": before}
         task["history"] = [*task["history"], row][-MAX_HISTORY:]
         if task["every"]:
             task["next"] = add(on, task["every"], task["unit"]).isoformat()
-        elif not task["entity"]:
+        elif not task["entity"] and not task["count"]:
             task["closed"] = True
         else:
             task["next"] = None
         # Føleren skal først tilbage til det normale, før den kan bede om det igen
         over = before["since"] is not None or before["muted"]
         task.update(since=None, told=None, kept=None, muted=bool(task["entity"]) and over)
+        task["shopped"] = False
+        if task["count"] and task["from"] is not None:  # tæl forfra fra det, der er nået nu
+            task.update({"from": round(task["from"] + (task["used"] or 0), 2), "used": 0})
 
     def undo(self, key: str) -> None:
         """Den seneste gang var en fejl: alt bliver, som det var."""
@@ -459,6 +489,59 @@ class Book:
         elif not task["muted"] and not task["since"]:
             task["since"] = today.isoformat()
         return before != (task["muted"], task["since"])
+
+    def counted(self, key: str, value: float | None, today: date) -> bool:
+        """Ny stand fra en tæller i en anden app. Sandt, hvis noget blev ændret."""
+        task = self.tasks[key]
+        if value is None or not task["count"] or task["closed"]:
+            return False
+        before = {k: task[k] for k in ("from", "used", "since", "muted", "next", "kept")}
+        # Første gang, eller tælleren er begyndt forfra: herfra bliver der talt
+        if task["from"] is None or value < task["from"]:
+            task["from"] = round(value, 2)
+        task["used"] = round(value - task["from"], 2)
+        if task["used"] < task["per"]:
+            if task["kept"]:  # tælleren blev sat tilbage, mens opgaven var udsat
+                task.update(next=task["kept"]["next"], kept=None)
+            task.update(muted=False, since=None)
+        elif not task["muted"] and not task["since"]:
+            task["since"] = today.isoformat()
+        return before != {k: task[k] for k in before}
+
+    # --- fra de andre apps -----------------------------------------------------------------
+
+    def match(self, name: str, devices: Iterable[str]) -> str:
+        """Tingen, en anden app taler om: den samme enhed eller, hvis kun én passer, navnet."""
+        ids = {d for d in devices if d}
+        for key, thing in self.things.items():
+            if thing["device"] and thing["device"] in ids:
+                return key
+        name = _text(name).casefold()
+        found = [k for k, t in self.things.items() if name and t["name"].casefold() == name]
+        return found[0] if len(found) == 1 else ""
+
+    def ask_for(self, ref: str, name: str, note: str, thing: str, today: date) -> tuple[str, bool]:
+        """En anden app beder om en opgave. Den samme bliver aldrig lavet to gange."""
+        for key, task in self.tasks.items():
+            if ref and task["ref"] == ref and not task["closed"]:
+                return key, False
+        row = {"name": name, "note": note, "thing": thing, "next": today.isoformat()}
+        key = self.save_task(row, today)
+        self.tasks[key]["ref"] = _text(ref, 120)
+        return key, True
+
+    def buy(self, today: date) -> list[str]:
+        """Opgaver, der snart skal laves, og som mangler noget. Kun én gang for hver runde."""
+        last = today + timedelta(days=SHOP_AHEAD)
+        found = []
+        for key, task in self.tasks.items():
+            if not task["needs"] or task["shopped"] or task["closed"]:
+                continue
+            due = self.due(key)
+            near = task["count"] and task["per"] and (task["used"] or 0) >= task["per"] * 0.9
+            if near or (due and due <= last):
+                found.append(key)
+        return found
 
     def due(self, key: str) -> date | None:
         """Dagen, opgaven skal laves: datoen eller den dag, føleren sagde til."""
@@ -513,6 +596,8 @@ class Book:
             new["list"] = _text(raw["list"], 255)
         if "ai" in raw:
             new["ai"] = _text(raw["ai"], 255)
+        if "auto_shop" in raw:
+            new["auto_shop"] = raw["auto_shop"] is True
         self.settings = new
 
     def spent(self, year: int) -> float:
@@ -539,7 +624,11 @@ class Book:
             due = self.due(key)
             tasks.append(
                 {
-                    **{k: v for k, v in task.items() if k not in ("told", "muted", "kept")},
+                    **{
+                        k: v
+                        for k, v in task.items()
+                        if k not in ("told", "muted", "kept", "from", "ref")
+                    },
                     "history": [
                         {k: v for k, v in h.items() if k != "before"} for h in task["history"]
                     ],

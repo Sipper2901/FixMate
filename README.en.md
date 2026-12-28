@@ -41,6 +41,15 @@ The warranty is shown as unknown unless the shop has a fixed one, such as 5 year
 
 **This is an estimate, not legal advice.** What the receipt and the shop say applies. If a foreign online shop sells to your country, your own country's rules usually apply. Then choose your country under *Bought in*. Read more at [ECC-Net](https://www.eccnet.eu).
 
+## Together with the other Mate apps
+
+- 🛒 **[MenuMate](https://github.com/Sipper2901/MenuMate):** What a task needs can go on the shopping list by itself when it is due. A receipt in MenuMate can be saved to a thing with one tap.
+- 🔁 **[WattMate](https://github.com/Sipper2901/WattMate)** and **[PrintMate](https://github.com/Sipper2901/PrintMate):** Service by use, e.g. descaling after 50 washes or oiling after 200 print hours.
+- ⚠️ **[WattMate](https://github.com/Sipper2901/WattMate)** notices when a machine uses far more power than usual. You get a task that also says if you can still claim.
+- 📦 **[PostMate](https://github.com/Sipper2901/PostMate):** Was there a new thing in the parcel? FixMate opens with the name filled in.
+
+You don't need the other apps. If one isn't installed, anything that belongs to it isn't shown at all.
+
 ## Installation
 
 1. Open Marketplace (formerly HACS) in Home Assistant, tap the three dots and choose **Custom repositories**.

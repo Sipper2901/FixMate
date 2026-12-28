@@ -28,7 +28,7 @@ small, .sub { color: var(--secondary-text-color); font-size: .85rem; }
 .row.late { border-color: #d9822b; }
 .row .t { flex: 1 1 60%; min-width: 0; overflow-wrap: anywhere; }
 .row .t b { display: block; }
-.link { border: 0; background: none; padding: 0; text-align: left; }
+.link { min-height: 44px; border: 0; background: none; padding: 0; text-align: left; }
 .ico { font-size: 1.6rem; }
 .btn { min-height: 44px; padding: 8px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }
 .btn.go { background: var(--fm); border-color: var(--fm); color: #fff; font-weight: 600; }
@@ -285,10 +285,16 @@ class FixMatePanel extends Base {
 
   /** Et link som /fixmate?thing=… åbner tingen, fx fra RoomMate. */
   follow() {
-    const id = this.data && location.pathname.startsWith("/fixmate") && new URLSearchParams(location.search).get("thing");
-    if (!id) return;
+    const ask = this.data && location.pathname.startsWith("/fixmate") && new URLSearchParams(location.search);
+    if (!ask || !(ask.has("thing") || ask.has("new"))) return;
     history.replaceState(history.state, "", location.pathname);
-    if (this.thing(id)) setTimeout(() => this.sheet(id));
+    const id = ask.get("thing");
+    if (id) this.thing(id) && setTimeout(() => this.sheet(id));
+    else {
+      // En pakke fra PostMate er en ny ting
+      const name = ask.get("new").slice(0, 80);
+      setTimeout(() => this.thingForm({ name, kind: guessKind(name), shop: (ask.get("shop") || "").slice(0, 80), bought: "" }));
+    }
   }
 
   draw() {
@@ -432,11 +438,18 @@ class FixMatePanel extends Base {
     return undefined;
   }
 
+  /** Hvad opgaven venter på: en føler, eller hvor langt tælleren er. */
+  waits(t) {
+    if (!t.count) return say(this.lang, "bySensor");
+    const unit = say(this.lang, t.count.endsWith(":hours") ? "unitHours" : "unitRuns");
+    return `${say(this.lang, "used", { used: Math.floor(t.used || 0), per: t.per, unit })}${this.data.counters.some((c) => c.id === t.count) ? "" : ` (${say(this.lang, "counterAway")})`}`;
+  }
+
   taskRow(t) {
-    const status = t.closed ? say(this.lang, "finished") : t.days === null ? say(this.lang, "bySensor") : when(this.lang, t.days);
+    const status = t.closed ? say(this.lang, "finished") : t.days === null ? this.waits(t) : when(this.lang, t.days);
     const how = t.every ? `${say(this.lang, "every")} ${every(this.lang, t.every, t.unit)}` : "";
     return `<div class="row ${t.days !== null && t.days < 0 ? "late" : ""}"><button class="link t" data-act="edit-task" data-id="${esc(t.id)}"><b>${esc(t.name)}</b><small>${esc([status, how].filter(Boolean).join(" · "))}</small>${t.note ? `<br><small>${esc(t.note)}</small>` : ""}</button>
-      ${t.needs && this.data.settings.list ? `<button class="btn" data-act="shop" data-id="${esc(t.id)}" aria-label="${this.t("shopAdd")}: ${esc(t.needs)}">🛒 ${esc(t.needs)}</button>` : t.needs ? `<small>🛒 ${esc(t.needs)}</small>` : ""}
+      ${t.needs && this.data.can_shop ? `<button class="btn" data-act="shop" data-id="${esc(t.id)}" aria-label="${this.t("shopAdd")}: ${esc(t.needs)}">🛒 ${esc(t.needs)}</button>` : t.needs ? `<small>🛒 ${esc(t.needs)}</small>` : ""}
       ${t.history.length ? `<button class="btn" data-act="undo" data-id="${esc(t.id)}">${this.t("undo")}</button>` : ""}
       ${t.closed ? "" : `<button class="btn go" data-act="done" data-id="${esc(t.id)}">${this.t("done")}</button>`}</div>`;
   }
@@ -752,7 +765,7 @@ class FixMatePanel extends Base {
       this.dialog.querySelector("#why").innerHTML = this.reason(guess);
     });
     if (isNew) {
-      let written = false;
+      let written = !!thing.name;
       form.elements.name.addEventListener("input", () => (written = !!form.elements.name.value));
       const ideas = () => {
         const [, da, en, tasks] = KINDS[form.elements.kind.value];
@@ -817,6 +830,9 @@ class FixMatePanel extends Base {
     const sensors = Object.values(this._hass.states).filter((s) => /^(sensor|number|input_number|counter)\./.test(s.entity_id) && (s.entity_id === task.entity || (s.state !== "" && Number.isFinite(Number(s.state)))))
       .map((s) => [s.entity_id, `${s.attributes.friendly_name || s.entity_id} (${s.state}${s.attributes.unit_of_measurement ? ` ${s.attributes.unit_of_measurement}` : ""})`]).sort((a, b) => a[1].localeCompare(b[1]));
     if (task.entity && !sensors.some(([id]) => id === task.entity)) sensors.unshift([task.entity, task.entity]);
+    // Tællere vises kun, når en app, der kan tælle, er her
+    const counters = this.data.counters.map((c) => [c.id, `${c.name}: ${say(this.lang, c.unit === "hours" ? "unitHours" : "unitRuns")} (${Math.round(c.value)})`]);
+    if (task.count && !counters.some(([id]) => id === task.count)) counters.unshift([task.count, `${task.count_name || task.count} (${say(this.lang, "counterAway")})`]);
     const units = Object.entries(UNITS).map(([k, v]) => [k, v[this.lang]]);
     this.open(`${this.head(this.t(task.id ? "editTask" : "addTask"))}<form>
       ${this.field("name", task.name, 'maxlength="80" required')}
@@ -825,13 +841,17 @@ class FixMatePanel extends Base {
       ${this.field("next", task.next, 'type="date"')}
       ${this.field("needs", task.needs, 'maxlength="120"')}
       <label>${this.t("note")}<textarea name="note" rows="2" maxlength="1000">${esc(task.note)}</textarea></label>
+      ${counters.length ? `<details ${task.count ? "open" : ""}><summary>${this.t("counter")}</summary>
+        <label>${this.t("counts")}<select name="count">${this.options([["", say(this.lang, "noCounter")], ...counters], task.count || "")}</select></label>
+        ${this.field("per", task.per, 'inputmode="numeric"')}<small>${this.t("counterHint")}</small></details>` : ""}
       <details ${task.entity ? "open" : ""}><summary>${this.t("sensor")}</summary>
         <label>${this.t("sensor")}<select name="entity">${this.options([["", say(this.lang, "noSensor")], ...sensors], task.entity || "")}</select></label>
         <div class="two"><label>&nbsp;<select name="above">${this.options([["", say(this.lang, "below")], ["1", say(this.lang, "above")]], task.above ? "1" : "")}</select></label>${this.field("limit", task.limit, 'inputmode="decimal"')}</div></details>
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button>${task.id ? `<button class="btn bad" type="button" data-act="remove_task" data-id="${esc(task.id)}">${this.t("remove")}</button>` : ""}</div></form>`);
     this.onSave = async (data) => {
       const row = Object.fromEntries(data);
-      const saved = await this.do("task", { task: { ...row, above: !!row.above, id: task.id || "" } });
+      const counted = row.count === task.count ? task.count_name : (this.data.counters.find((c) => c.id === row.count) || {}).name;
+      const saved = await this.do("task", { task: { ...row, above: !!row.above, count_name: counted || "", id: task.id || "" } });
       if (saved && back && row.thing === back) this.sheetSoon(back);
       else if (saved) this.dialog.close();
     };
@@ -851,7 +871,8 @@ class FixMatePanel extends Base {
       ${phones.map((p) => `<label class="check"><input type="checkbox" name="phone" value="${esc(p)}" ${s.phones.includes(p) ? "checked" : ""}>${esc(p.replace("mobile_app_", "").replaceAll("_", " "))}</label>`).join("") || `<p class="sub">${this.t("noPhones")}</p>`}
       <small>${this.t("remindHint")}</small>
       <label>${this.t("hour")}<select name="hour">${this.options(Array.from({ length: 24 }, (_, h) => [String(h), `${String(h).padStart(2, "0")}:00`]), String(s.hour))}</select></label>
-      <label>${this.t("list")}<select name="list">${this.options([["", say(this.lang, "noList")], ...lists], s.list)}</select></label>
+      <label>${this.t("list")}<select name="list">${this.options([["", say(this.lang, this.data.mates.menumate ? "menuList" : "noList")], ...lists], s.list)}</select></label>
+      <label class="check"><input type="checkbox" name="auto_shop" ${s.auto_shop ? "checked" : ""}>${this.t("autoShop")}</label>
       <label>${this.t("ai")}<select name="ai">${this.options([["", say(this.lang, "noAi")], ...ais], s.ai)}</select></label><small>${this.t("aiHint")}</small>
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="test">${this.t("test")}</button></div></form>
       ${this._hass.user && this._hass.user.is_admin ? `<h3>${this.t("backup")}</h3><button class="btn" data-act="backup">💾 ${this.t("backupOpen")}</button>` : ""}`);
@@ -861,7 +882,7 @@ class FixMatePanel extends Base {
   }
 
   saveSettings(data) {
-    return this.do("settings", { settings: { phones: data.getAll("phone"), hour: data.get("hour"), list: data.get("list"), ai: data.get("ai") } });
+    return this.do("settings", { settings: { phones: data.getAll("phone"), hour: data.get("hour"), list: data.get("list"), auto_shop: data.has("auto_shop"), ai: data.get("ai") } });
   }
 
   /** Testen gemmer først, så den går til de telefoner, der er sat hak ved. */
@@ -906,15 +927,23 @@ class FixMateCard extends Base {
 
   act(act, data, el) {
     if (super.act(act, data, el)) return true;
-    history.pushState(null, "", "/fixmate");
+    history.pushState(null, "", act === "thing" ? `/fixmate?thing=${encodeURIComponent(data.id)}` : "/fixmate");
     window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
     return true;
   }
 }
 
-if (!customElements.get("fixmate-panel")) {
+const register = () => {
+  if (customElements.get("fixmate-panel")) return;
   customElements.define("fixmate-panel", FixMatePanel);
   customElements.define("fixmate-card", FixMateCard);
-  window.customCards = window.customCards || [];
-  window.customCards.push({ type: "fixmate-card", name: "FixMate", description: "Det, der skal laves i hjemmet / Tasks due in your home", preview: true });
-}
+};
+// Home Assistant skifter sin liste over elementer ud, mens siden starter. Et kort, der melder sig
+// før det, er væk igen ("Konfigurationsfejl"), så vi venter, til siden er klar.
+const ready = (left) => {
+  if (!customElements.get("home-assistant") && left > 0) setTimeout(ready, 40, left - 1);
+  else register();
+};
+ready(250);
+window.customCards = window.customCards || [];
+window.customCards.push({ type: "fixmate-card", name: "FixMate", description: "Det, der skal laves i hjemmet / Tasks due in your home", preview: true });
