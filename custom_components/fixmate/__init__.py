@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import re
+import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -13,6 +13,7 @@ import voluptuous as vol
 from aiohttp import web
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import HomeAssistantView, StaticPathConfig
+from homeassistant.components.http.const import KEY_HASS_USER
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -20,14 +21,14 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.http import KEY_HASS
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
-from . import scan
-from .book import BookError
+from . import backup, scan
+from .book import FILE_ID, BookError
 from .const import DOMAIN, PANEL_URL, SIGNAL, STATIC_URL
 from .coordinator import MAX_FILE, FixMate, FixMateEntry, file_type
 from .cover import estimate
@@ -35,7 +36,6 @@ from .cover import estimate
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = ["calendar", "sensor", "todo"]
 FRONTEND = Path(__file__).parent / "frontend"
-FILE_ID = re.compile(r"^[0-9a-f]{32}$")
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -49,6 +49,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         websocket_api.async_register_command(hass, command)
     hass.http.register_view(UploadView())
     hass.http.register_view(FileView())
+    hass.http.register_view(BackupView())
     _register_services(hass)
     return True
 
@@ -179,7 +180,7 @@ async def _estimate(mate: FixMate, data: dict[str, Any]) -> Any:
 
 async def _read(mate: FixMate, data: dict[str, Any]) -> Any:
     """Lad AI'en læse en kvittering. Svaret er kun et forslag."""
-    file = mate.book.loose.get(data["id"])
+    file = mate.book.file(str(data["id"]))
     if file is None:
         raise BookError("gone")
     path, ai = mate.folder / file["id"], mate.book.settings["ai"]
@@ -197,6 +198,20 @@ async def _drop(mate: FixMate, data: dict[str, Any]) -> None:
     gone = mate.book.drop_loose(file_id=str(data["id"]))
     await mate.changed()
     await mate.drop_files(gone)
+
+
+async def _device(mate: FixMate, data: dict[str, Any]) -> Any:
+    """Det, FixMate ved om en enhed i Home Assistant. RoomMate viser det på enheden."""
+    rows = mate.book.public(mate.today)["things"]
+    keep = ("id", "name", "bought", "shop", "claims", "warranty", "ends", "left")
+    found = [t for t in rows if t["device"] and t["device"] == data["device"]]
+    return {"things": [{**{k: t[k] for k in keep}, "files": len(t["files"])} for t in found]}
+
+
+async def _import(mate: FixMate, data: dict[str, Any]) -> None:
+    if data["how"] not in ("add", "replace"):
+        raise BookError("invalid")
+    await mate.use_import(data["how"] == "replace")
 
 
 async def _settings(mate: FixMate, data: dict[str, Any]) -> None:
@@ -229,6 +244,8 @@ ACTIONS: dict[str, Action] = {
     "read": _read,
     "receipt": _receipt,
     "drop": _drop,
+    "device": _device,
+    "import": _import,
     "settings": _settings,
     "test": _test,
     "shop": _shop,
@@ -248,6 +265,9 @@ async def ws_do(
 ) -> None:
     if (mate := _mate(hass)) is None:
         connection.send_error(msg["id"], "not_loaded", "FixMate is not set up")
+        return
+    if msg["action"] == "import" and not connection.user.is_admin:
+        connection.send_error(msg["id"], "admin", "Only administrators can do this")
         return
     try:
         result = await ACTIONS[msg["action"]](mate, msg["data"])
@@ -304,17 +324,98 @@ class FileView(HomeAssistantView):
         if mate is None or file is None:
             return self.json_message("gone", 404)
         path = mate.folder / file_id
+        how = "attachment" if "download" in request.query else "inline"
         if not await mate.hass.async_add_executor_job(path.is_file):
             return self.json_message("gone", 404)
         return web.FileResponse(
             path,
             headers={
                 "Content-Type": file["type"],
-                "Content-Disposition": f"inline; filename*=UTF-8''{quote(file['name'])}",
+                "Content-Disposition": f"{how}; filename*=UTF-8''{quote(_filename(file))}",
                 "X-Content-Type-Options": "nosniff",
                 "Cache-Control": "private, max-age=3600",
             },
         )
+
+
+def _filename(file: dict[str, Any]) -> str:
+    """Navnet med den rigtige endelse, så telefonen kan åbne den bagefter."""
+    ending = scan.ENDINGS[file["type"]]
+    stem = file["name"].replace("/", "-")
+    known = (f".{ending}", ".jpeg") if ending == "jpg" else (f".{ending}",)
+    return stem if stem.casefold().endswith(known) else f"{stem}.{ending}"
+
+
+class BackupView(HomeAssistantView):
+    """Hent hele servicebogen som en fil, eller se, hvad der er i en."""
+
+    url = "/api/fixmate/backup"
+    name = "api:fixmate:backup"
+
+    async def get(self, request: web.Request) -> web.StreamResponse:
+        hass = request.app[KEY_HASS]
+        if not request[KEY_HASS_USER].is_admin:
+            raise Unauthorized
+        if (mate := _mate(hass)) is None:
+            return self.json_message("not_loaded", 404)
+        try:
+            path = await mate.export()
+        except OSError:
+            return self.json_message("disk", 500)
+        try:
+            size = (await hass.async_add_executor_job(path.stat)).st_size
+            name = f"fixmate-{mate.today.isoformat()}.zip"
+            answer = web.StreamResponse(
+                headers={
+                    "Content-Type": "application/zip",
+                    "Content-Length": str(size),
+                    "Content-Disposition": f'attachment; filename="{name}"',
+                    "Cache-Control": "no-store",
+                }
+            )
+            await answer.prepare(request)
+            file = await hass.async_add_executor_job(path.open, "rb")
+            try:
+                while chunk := await hass.async_add_executor_job(file.read, 262144):
+                    await answer.write(chunk)
+            finally:
+                await hass.async_add_executor_job(file.close)
+            await answer.write_eof()
+            return answer
+        finally:
+            await hass.async_add_executor_job(backup.clean, path.parent)
+
+    async def post(self, request: web.Request) -> web.Response:
+        """Tag imod en backup, og svar med, hvad der er i den. Intet bliver ændret endnu."""
+        hass = request.app[KEY_HASS]
+        if not request[KEY_HASS_USER].is_admin:
+            raise Unauthorized
+        if (mate := _mate(hass)) is None:
+            return self.json_message("not_loaded", 404)
+        run = hass.async_add_executor_job
+        folder = Path(await run(tempfile.mkdtemp, "", "fixmate-"))
+        kept = False
+        try:
+            path, size = folder / "import.zip", 0
+            file = await run(path.open, "wb")
+            try:
+                async for chunk in request.content.iter_chunked(262144):
+                    size += len(chunk)
+                    if size > backup.MAX_BACKUP:
+                        return self.json_message("backup_size", 413)
+                    await run(file.write, chunk)
+            finally:
+                await run(file.close)
+            found = await mate.look(path)
+            kept = True
+            return self.json(found)
+        except BookError as err:
+            return self.json_message(str(err), 400)
+        except OSError:
+            return self.json_message("disk", 500)
+        finally:
+            if not kept:
+                await run(backup.clean, folder)
 
 
 # ---- handlinger ----

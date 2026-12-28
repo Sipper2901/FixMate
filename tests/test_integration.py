@@ -1,5 +1,8 @@
 """FixMate i Home Assistant."""
 
+import io
+import json
+import zipfile
 from datetime import timedelta
 
 import pytest
@@ -9,6 +12,7 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
 
+from custom_components.fixmate.book import Book
 from custom_components.fixmate.const import DOMAIN
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 50
@@ -189,3 +193,76 @@ async def test_besked_om_reklamation(hass, entry) -> None:
     await mate.remind()
     assert len(sent) == 1 and sent[0].data["message"].endswith("(estimate)")
     assert hass.states.get("calendar.fixmate_plan").attributes["message"].startswith("⚖️ Tv")
+
+
+async def test_backup_ud_og_ind(hass, entry, hass_client, hass_ws_client, tmp_path) -> None:
+    mate = entry.runtime_data
+    mate.folder = tmp_path / "fixmate"
+    http, ws = await hass_client(), await hass_ws_client(hass)
+    tv = mate.book.save_thing({"name": "Tv", "device": "abc", "bought": "2026-01-01"})
+    file = await mate.add_file(tv, "bon", PNG, "image/png")
+    # Hentes som i browseren: med et underskrevet link
+    link = {"type": "auth/sign_path", "path": f"/api/fixmate/file/{file}?download=1"}
+    await ws.send_json_auto_id(link)
+    path = (await ws.receive_json())["result"]["path"]
+    page = await http.get(path, headers={"Authorization": ""})
+    assert page.headers["Content-Disposition"] == "attachment; filename*=UTF-8''bon.png"
+    found = (await ask(ws, "device", {"device": "abc"}))["result"]["things"]
+    assert found[0]["bought"] == "2026-01-01" and found[0]["files"] == 1
+    assert (await ask(ws, "device", {"device": ""}))["result"]["things"] == []
+
+    await ws.send_json_auto_id({"type": "auth/sign_path", "path": "/api/fixmate/backup"})
+    path = (await ws.receive_json())["result"]["path"]
+    answer = await http.get(path, headers={"Authorization": ""})
+    assert answer.status == 200 and answer.headers["Content-Disposition"].endswith('.zip"')
+    box = await answer.read()
+
+    assert (await ask(ws, "import", {"how": "add"}))["error"]["code"] == "gone"
+    await mate.drop_files(mate.book.remove_thing(tv))
+    lamp = mate.book.save_thing({"name": "Lampe"})
+    other = await mate.add_file(lamp, "x", PNG, "image/png")
+    seen = await (await http.post("/api/fixmate/backup", data=box)).json()
+    assert (seen["things"], seen["tasks"], seen["files"], seen["missing"]) == (1, 0, 1, 0)
+    assert list(mate.book.things) == [lamp]  # intet er ændret endnu
+    assert (await ask(ws, "import", {"how": "add"}))["success"]
+    assert set(mate.book.things) == {tv, lamp} and (mate.folder / file).read_bytes() == PNG
+
+    await http.post("/api/fixmate/backup", data=box)
+    assert (await ask(ws, "import", {"how": "replace"}))["success"]
+    assert list(mate.book.things) == [tv] and not (mate.folder / other).exists()
+    assert mate._import is None
+
+
+async def test_backup_der_ikke_dur(
+    hass, entry, hass_client, hass_ws_client, hass_read_only_access_token, tmp_path
+) -> None:
+    mate = entry.runtime_data
+    mate.folder = tmp_path / "fixmate"
+    http = await hass_client()
+
+    def box(files: dict, version=1) -> bytes:
+        out = io.BytesIO()
+        data = Book().dump() | {"things": files}
+        head = {"app": "fixmate", "version": version, "made": "2026-01-01T00:00:00", "data": data}
+        with zipfile.ZipFile(out, "w") as z:
+            z.writestr("fixmate.json", json.dumps(head))
+            z.writestr("files/" + "a" * 32, b"<html>")
+        return out.getvalue()
+
+    for data, code in ((b"nej", "backup"), (box({}, 2), "newer"), (box([1]), "backup")):
+        answer = await http.post("/api/fixmate/backup", data=data)
+        assert answer.status == 400 and (await answer.json())["message"] == code
+    # En fil, der ikke er et billede eller en PDF, kommer ikke med ind
+    source = Book()
+    key = source.save_thing({"name": "Tv"})
+    source.things[key]["files"] = [{"id": "a" * 32, "name": "x", "type": "image/png"}]
+    assert (await http.post("/api/fixmate/backup", data=box(source.things))).status == 200
+    ws = await hass_ws_client(hass)
+    assert (await ask(ws, "import", {"how": "replace"}))["success"]
+    assert mate.book.things[key]["files"] == [] and not list(mate.folder.iterdir())
+
+    guest = await hass_client(hass_read_only_access_token)
+    assert (await guest.get("/api/fixmate/backup")).status == 401
+    assert (await guest.post("/api/fixmate/backup", data=b"")).status == 401
+    ws = await hass_ws_client(hass, hass_read_only_access_token)
+    assert (await ask(ws, "import", {"how": "replace"}))["error"]["code"] == "admin"

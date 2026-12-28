@@ -52,6 +52,7 @@ small, .sub { color: var(--secondary-text-color); font-size: .85rem; }
 .pick small { display: block; }
 .file { position: relative; display: inline-flex; align-items: center; margin-top: 10px; color: inherit; font-size: 1rem; }
 .file input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
+.line { margin-top: 10px; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: 12px; }
 .empty { padding: 24px 16px; text-align: center; }
 dialog { width: min(560px, 100vw); max-width: 100vw; max-height: 92vh; border: 0; border-radius: 20px; padding: 0; background: var(--card); color: inherit; }
 dialog::backdrop { background: #0008; }
@@ -282,8 +283,17 @@ class FixMatePanel extends Base {
     if (this._hass) this.draw();
   }
 
+  /** Et link som /fixmate?thing=… åbner tingen, fx fra RoomMate. */
+  follow() {
+    const id = this.data && location.pathname.startsWith("/fixmate") && new URLSearchParams(location.search).get("thing");
+    if (!id) return;
+    history.replaceState(history.state, "", location.pathname);
+    if (this.thing(id)) setTimeout(() => this.sheet(id));
+  }
+
   draw() {
     if (!this._hass) return;
+    this.follow();
     // Bliver der skrevet i søgefeltet, må det ikke forsvinde under fingrene
     const search = this.shadowRoot.activeElement && this.shadowRoot.activeElement.classList.contains("search");
     const body = !this.data ? `<div class="empty">${this.t(this.failed ? "off" : "loading")}</div>` : this.tab === "overview" ? this.overview() : this.list();
@@ -386,6 +396,11 @@ class FixMatePanel extends Base {
     else if (act === "edit-task") this.taskForm(this.task(id));
     else if (act === "undo") this.do("undo", { id });
     else if (act === "file") this.showFile(id);
+    else if (act === "download") this.download(`/api/fixmate/file/${id}?download=1`);
+    else if (act === "read") this.readFile(id, data.thing, el);
+    else if (act === "backup") this.backup();
+    else if (act === "export") this.download("/api/fixmate/backup");
+    else if (act === "import" && (id === "add" || this.armed(el))) this.useBackup(id, el);
     else if (act === "shop") this.do("shop", { id }).then((ok) => ok && this.toast(say(this.lang, "shopped")));
     else if (act === "test") this.test(el);
     else if (["remove_thing", "remove_task", "remove_file"].includes(act) && this.armed(el)) {
@@ -407,7 +422,7 @@ class FixMatePanel extends Base {
       <div class="facts">${facts.map((f) => `<div>${esc(f)}</div>`).join("")}</div>${this.cover(thing)}
       <h3>${this.t("tasks")}</h3>${tasks.map((t) => this.taskRow(t)).join("")}
       <div class="acts"><button class="btn" data-act="new-task" data-id="${esc(id)}">＋ ${this.t("addTask")}</button></div>
-      <h3>${this.t("files")}</h3>${thing.files.map((f) => `<div class="row"><button class="link t" data-act="file" data-id="${esc(f.id)}">${f.type === "application/pdf" ? "📄" : "🖼️"} ${esc(f.name)}</button><button class="btn bad" data-act="remove_file" data-id="${esc(f.id)}" data-thing="${esc(id)}">${this.t("remove")}</button></div>`).join("")}
+      <h3>${this.t("files")}</h3>${thing.files.map((f) => `<div class="row"><button class="link t" data-act="file" data-id="${esc(f.id)}">${f.type === "application/pdf" ? "📄" : "🖼️"} ${esc(f.name)}</button>${this.data.settings.ai ? `<button class="btn" data-act="read" data-id="${esc(f.id)}" data-thing="${esc(id)}">✨ ${this.t("readFile")}</button>` : ""}<button class="btn" data-act="download" data-id="${esc(f.id)}" aria-label="${this.t("download")}: ${esc(f.name)}">⬇️ ${this.t("download")}</button><button class="btn bad" data-act="remove_file" data-id="${esc(f.id)}" data-thing="${esc(id)}">${this.t("remove")}</button></div>`).join("")}
       <div class="acts"><button class="btn go" data-act="receipt" data-id="${esc(id)}">🧾 ${this.t("receipt")}</button><label class="btn file" style="margin:0">${this.t("addManual")}<input type="file" accept="${FILES}"></label></div>
       ${past.length ? `<h3>${this.t("history")}</h3>${past.slice(0, 30).map((h) => `<div class="facts" style="margin:4px 0">${esc(this.day(h.day))} · ${esc(h.name)}${h.cost ? ` · ${esc(this.money(h.cost))}` : ""}${h.note ? `<br><small>${esc(h.note)}</small>` : ""}</div>`).join("")}` : ""}
       <p class="err" role="alert"></p>
@@ -511,33 +526,58 @@ class FixMatePanel extends Base {
     });
   }
 
+  /** En vare på kvitteringen: hvilken ting er det, og hvad står der om den? */
+  line(i, n, target) {
+    const known = this.thing(target);
+    const things = this.data.things.map((t) => [t.id, `${KINDS[t.kind][0]} ${t.name}`]);
+    // Det, der allerede står på tingen, bliver, til man selv retter det
+    const value = (key) => (known && known[key]) || i[key] || "";
+    return `<div class="line" data-n="${n}"><b>${KINDS[guessKind(i.name, i.model)][0]} ${esc(i.name)}</b>${i.price ? ` <small>${esc(this.money(i.price))}</small>` : ""}
+      <label>${this.t("putOn")}<select name="target">${this.options([["skip", say(this.lang, "skip")], ["new", say(this.lang, "asNew")], ...things], target || "skip")}</select></label>
+      <div class="two"><label>${this.t("model")}<input name="line_model" maxlength="80" value="${esc(value("model"))}"></label><label>${this.t("serial")}<input name="line_serial" maxlength="80" value="${esc(value("serial"))}"></label></div></div>`;
+  }
+
   receiptForm(file, found, thing, problem) {
     const items = (found && found.items) || [];
     const word = (s) => String(s || "").toLowerCase();
-    // En ting passer, når modellen eller hele navnet står i linjen på kvitteringen
-    const hit = (t) => items.some((i) => (t.model && t.model.length > 2 && word(`${i.name} ${i.model}`).includes(word(t.model))) || word(i.name).includes(word(t.name)));
-    const things = this.data.things.map((t) => ({ t, on: t.id === thing || hit(t) })).sort((a, b) => b.on - a.on);
-    const fresh = items.map((i, n) => `<label class="check"><input type="checkbox" name="new" value="${n}"><span>${KINDS[guessKind(i.name, i.model)][0]} ${esc(i.name)}<small>${esc([i.brand, i.model, i.price && this.money(i.price)].filter(Boolean).join(" · "))}</small></span></label>`).join("");
+    // En ting passer, når serienummer, model eller hele navnet står i linjen på kvitteringen
+    const has = (text, part) => part && part.length > 2 && word(text).includes(word(part));
+    const hit = (i, t) => (i.serial && word(i.serial) === word(t.serial)) || has(`${i.name} ${i.model}`, t.model) || has(i.name, t.name);
+    const free = new Set(this.data.things.map((t) => t.id));
+    const targets = items.map((i) => {
+      const t = this.data.things.find((x) => free.has(x.id) && hit(i, x)) || (items.length === 1 && this.thing(thing));
+      if (t) free.delete(t.id);
+      return t ? t.id : "";
+    });
+    const taken = new Set(targets);
+    const things = this.data.things.filter((t) => !taken.has(t.id)).map((t) => ({ t, on: t.id === thing })).sort((a, b) => b.on - a.on);
     this.open(`${this.head(`🧾 ${this.t("receipt")}`)}${found ? `<p>✨ ${this.t("readOk")}</p>` : ""}<form>
       <div class="two">${this.field("bought", (found && found.bought) || "", `type="date" max="${this.data.today}"`)}${this.field("shop", (found && found.shop) || "", 'maxlength="80"')}</div>
       <label>${this.t("country")}<select name="country">${this.lands((found && found.country) || "")}</select></label><small id="why"></small>
-      ${things.length ? `<h3>${this.t("belongs")}</h3><input class="search" type="search" placeholder="${this.t("search")}" aria-label="${this.t("search")}">
+      ${items.length ? `<h3>${this.t("onReceipt")}</h3><small>${this.t("lineHint")}</small>${items.map((i, n) => this.line(i, n, targets[n])).join("")}` : ""}
+      ${things.length ? `<h3>${this.t(items.length ? "alsoOn" : "belongs")}</h3><input class="search" type="search" placeholder="${this.t("search")}" aria-label="${this.t("search")}">
       <div class="pick">${things.map(({ t, on }) => `<label class="check"><input type="checkbox" name="thing" value="${esc(t.id)}" ${on ? "checked" : ""}><span>${KINDS[t.kind][0]} ${esc(t.name)}<small>${esc([t.brand, t.model, this.area(t.area)].filter(Boolean).join(" · "))}</small></span></label>`).join("")}</div>` : ""}
-      ${fresh ? `<h3>${this.t("create")}</h3><div class="pick">${fresh}</div>` : ""}
       <p class="err" role="alert">${esc(problem || "")}</p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button></div></form>`);
     this.sift();
     const form = this.dialog.querySelector("form");
     this.guessing(form, (guess) => (this.dialog.querySelector("#why").innerHTML = this.reason(guess)));
+    form.addEventListener("change", (e) => {
+      if (e.target.name !== "target") return;
+      const row = e.target.closest(".line");
+      const n = Number(row.dataset.n);
+      row.outerHTML = this.line(items[n], n, e.target.value);
+      form.querySelector(`.line[data-n="${n}"] select`).focus();
+    });
     let used = false;
     this.dialog.addEventListener("close", () => used || this.do("drop", { id: file }), { once: true });
     this.onSave = async (data) => {
       const picked = data.getAll("thing");
-      const add = data.getAll("new").map((n) => items[n]).map((i) => ({ ...i, kind: guessKind(i.name, i.model) }));
-      const { price, warranty } = items.length === 1 ? items[0] : {};
-      const saved = await this.do("receipt", { file, shop: data.get("shop"), bought: data.get("bought"), country: data.get("country"), things: picked, new: add, price, warranty });
+      const [target, model, serial] = ["target", "line_model", "line_serial"].map((name) => data.getAll(name));
+      const lines = items.map((i, n) => ({ ...i, model: model[n], serial: serial[n], kind: guessKind(i.name, i.model), thing: target[n] === "new" ? "" : target[n] })).filter((i) => i.thing !== "skip");
+      const saved = await this.do("receipt", { file, shop: data.get("shop"), bought: data.get("bought"), country: data.get("country"), things: picked, lines });
       if (!saved) return;
       used = true;
-      if (thing && picked.includes(thing)) this.sheet(thing);
+      if (thing && saved.ids.includes(thing)) this.sheet(thing);
       else this.dialog.close();
       this.toast(say(this.lang, "receiptDone", { n: saved.ids.length }));
     };
@@ -600,6 +640,81 @@ class FixMatePanel extends Base {
     }
   }
 
+  /** Et link med underskrift, der kun virker kort, så filen kan hentes uden at logge ind igen. */
+  async download(path) {
+    try {
+      const signed = await this._hass.callWS({ type: "auth/sign_path", path, expires: 60 });
+      const link = document.createElement("a");
+      link.href = this._hass.hassUrl ? this._hass.hassUrl(signed.path) : signed.path;
+      link.download = "";
+      link.rel = "noopener";
+      document.body.append(link);
+      link.click();
+      link.remove();
+    } catch (err) {
+      this.toast(this.problem(err));
+    }
+  }
+
+  /** Læs en kvittering, der allerede ligger på en ting, og udfyld det, der mangler. */
+  async readFile(file, thing, el) {
+    el.disabled = true;
+    this.note("reading");
+    const box = el.closest(".box");
+    this.view = null; // arket må ikke blive tegnet om, mens der læses
+    const found = await this.do("read", { id: file });
+    if (!box.isConnected || !this.dialog.open) return;
+    if (found) this.receiptForm(file, found, thing);
+    else {
+      const problem = box.querySelector(".err").textContent;
+      this.sheet(thing);
+      this.dialog.querySelector(".err").textContent = problem;
+    }
+  }
+
+  // --- backup ---
+
+  backup() {
+    this.open(`${this.head(`💾 ${this.t("backup")}`)}<p>${this.t("backupHint")}</p>
+      <div class="acts"><button class="btn go" data-act="export">⬇️ ${this.t("export")}</button><label class="btn file" style="margin:0">⬆️ ${this.t("import")}<input type="file" accept=".zip,application/zip"></label></div>
+      <p class="err" role="status"></p>`);
+    this.dialog.querySelector("input[type=file]").addEventListener("change", async (e) => {
+      const input = e.target;
+      const box = input.closest(".box");
+      input.disabled = true;
+      this.note("uploading");
+      let answer = null;
+      let found = {};
+      try {
+        answer = await this._hass.fetchWithAuth("/api/fixmate/backup", { method: "POST", body: input.files[0] });
+        found = await answer.json().catch(() => ({}));
+      } catch {
+        // siges herunder
+      }
+      if (!box.isConnected) return;
+      input.disabled = false;
+      input.value = "";
+      if (!answer || !answer.ok) return this.note(TEXT[`e_${found.message}`] ? `e_${found.message}` : "e_failed");
+      return this.chooseBackup(found);
+    });
+  }
+
+  chooseBackup(found) {
+    const day = this.day(found.made.slice(0, 10));
+    this.open(`${this.head(`💾 ${this.t("backup")}`)}<div class="cover"><b>${this.t("backupFrom", { day })}</b><br>${this.t("backupHas", { things: found.things, tasks: found.tasks, files: found.files })}${found.missing ? `<div class="warn">${this.t("backupMissing", { n: found.missing })}</div>` : ""}</div>
+      <p>${this.t("backupNow", { things: this.data.things.length, tasks: this.data.tasks.length })}</p>
+      <div class="acts"><button class="btn go" data-act="import" data-id="add">${this.t("importAdd")}</button><button class="btn bad" data-act="import" data-id="replace">${this.t("importReplace")}</button></div>
+      <small>${this.t("importHint")}</small><p class="err" role="status"></p>`);
+  }
+
+  async useBackup(how, el) {
+    el.disabled = true;
+    if (await this.do("import", { how })) {
+      this.dialog.close();
+      this.toast(say(this.lang, "imported"));
+    } else el.disabled = false;
+  }
+
   options(rows, chosen) {
     return rows.map(([v, name]) => `<option value="${esc(v)}" ${v === chosen ? "selected" : ""}>${esc(name)}</option>`).join("");
   }
@@ -621,6 +736,7 @@ class FixMatePanel extends Base {
       <label>${this.t("kind")}<select name="kind">${this.options(kinds, thing.kind || "other")}</select></label>
       ${this.field("name", thing.name, 'maxlength="80" required')}
       <label>${this.t("room")}<select name="area">${this.rooms(thing.area)}</select></label>
+      <label>${this.t("device")}<select name="device">${this.deviceOptions(thing.device)}</select></label><small>${this.t("deviceHint")}</small>
       ${isNew ? `<div id="ideas"></div>` : ""}
       <details ${isNew && !thing.brand ? "" : "open"}><summary>${this.t("purchase")}</summary>
         <div class="two">${this.field("bought", thing.bought, 'type="date"')}${this.field("shop", thing.shop, 'maxlength="80"')}${this.field("price", thing.price, 'inputmode="decimal"')}<label>${this.t("country")}<select name="country">${this.lands(thing.country)}</select></label>
@@ -649,7 +765,7 @@ class FixMatePanel extends Base {
     this.onSave = async (data) => {
       const row = Object.fromEntries(data);
       const tasks = data.getAll("idea").map((i) => KINDS[row.kind][3][i]).map((x) => ({ name: x[this.lang], every: x[2], unit: x[3], needs: x[4 + this.lang] || "" }));
-      const saved = await this.do("thing", { thing: { ...row, id: thing.id || "", device: thing.device || "" }, tasks });
+      const saved = await this.do("thing", { thing: { ...row, id: thing.id || "" }, tasks });
       if (saved) this.sheetSoon(saved.id);
     };
   }
@@ -659,6 +775,12 @@ class FixMatePanel extends Base {
     if (this.thing(id)) this.sheet(id);
     else if (tries) setTimeout(() => this.sheetSoon(id, tries - 1), 100);
     else this.dialog.close();
+  }
+
+  deviceOptions(chosen) {
+    const rows = Object.values(this._hass.devices || {}).filter((d) => d.entry_type !== "service" || d.id === chosen).map((d) => [d.id, [d.name_by_user || d.name || d.model || d.id, this.area(d.area_id)].filter(Boolean).join(" · ")]).sort((a, b) => a[1].localeCompare(b[1]));
+    if (chosen && !rows.some(([id]) => id === chosen)) rows.unshift([chosen, say(this.lang, "deviceGone")]);
+    return this.options([["", say(this.lang, "noDevice")], ...rows], chosen || "");
   }
 
   devices() {
@@ -731,7 +853,8 @@ class FixMatePanel extends Base {
       <label>${this.t("hour")}<select name="hour">${this.options(Array.from({ length: 24 }, (_, h) => [String(h), `${String(h).padStart(2, "0")}:00`]), String(s.hour))}</select></label>
       <label>${this.t("list")}<select name="list">${this.options([["", say(this.lang, "noList")], ...lists], s.list)}</select></label>
       <label>${this.t("ai")}<select name="ai">${this.options([["", say(this.lang, "noAi")], ...ais], s.ai)}</select></label><small>${this.t("aiHint")}</small>
-      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="test">${this.t("test")}</button></div></form>`);
+      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="test">${this.t("test")}</button></div></form>
+      ${this._hass.user && this._hass.user.is_admin ? `<h3>${this.t("backup")}</h3><button class="btn" data-act="backup">💾 ${this.t("backupOpen")}</button>` : ""}`);
     this.onSave = async (data) => {
       if (await this.saveSettings(data)) this.dialog.close();
     };

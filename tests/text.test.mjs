@@ -24,7 +24,7 @@ test("slags og enheder er de samme som i Python", () => {
   for (const [kind, [, , , tasks]] of Object.entries(KINDS)) for (const x of tasks) assert.ok(UNITS[x[3]] && x[2] > 0 && [4, 6].includes(x.length), kind);
 });
 test("fejlkoder har en tekst", () => {
-  for (const [, key] of (read("book.py") + read("scan.py")).matchAll(/BookError\("(\w+)"\)/g)) if (!["phones", "history"].includes(key)) assert.ok(TEXT[`e_${key}`], key);
+  for (const [, key] of (read("book.py") + read("scan.py") + read("backup.py") + read("coordinator.py")).matchAll(/BookError\("(\w+)"\)/g)) if (!["phones", "history"].includes(key)) assert.ok(TEXT[`e_${key}`], key);
 });
 test("alt fra skønnet har en tekst, og landene er de samme", () => {
   const cover = read("cover.py");

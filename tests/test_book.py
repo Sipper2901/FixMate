@@ -128,12 +128,13 @@ def test_kvittering_til_flere_ting() -> None:
         book.use_receipt(raw)
     # Går det galt med den sidste, bliver intet ændret
     with pytest.raises(BookError, match="name"):
-        book.use_receipt({**raw, "things": [oven], "new": [{"name": ""}]})
+        book.use_receipt({**raw, "things": [oven], "lines": [{"name": ""}]})
     with pytest.raises(BookError, match="gone"):
         book.use_receipt({**raw, "things": [oven, "nej"]})
     assert not book.things[oven]["bought"] and len(book.things) == 2 and file in book.loose
-    keys = book.use_receipt({**raw, "things": [oven, lamp, oven], "new": [{"name": "Tv"}]})
+    keys = book.use_receipt({**raw, "things": [oven, lamp, oven], "lines": [{"name": "Tv"}]})
     assert len(keys) == 3 and not book.loose
+    keys = [oven, lamp, next(k for k in keys if k not in (oven, lamp))]
     for key in keys:
         assert [f["id"] for f in book.things[key]["files"]] == [file]
         assert book.things[key]["shop"] == "Elgiganten" and not book.things[key]["price"]
@@ -145,12 +146,76 @@ def test_kvittering_til_flere_ting() -> None:
     assert book.remove_thing(keys[2]) == [file]
 
 
-def test_en_vare_faar_pris_og_garanti() -> None:
+def test_en_vare_udfylder_tingen() -> None:
     book = Book()
-    key = book.save_thing({"name": "Ovn", "price": 1})
-    raw = {"file": book.add_loose("a", "image/png", DAY), "things": [key], "bought": "2026-01-01"}
-    book.use_receipt({**raw, "price": 4999, "warranty": 60})
-    assert book.things[key]["price"] == 4999 and book.things[key]["warranty"] == 60
+    key = book.save_thing({"name": "Ovn", "price": 1, "model": "HB1", "serial": "Gammel"})
+    file = book.add_loose("a", "image/png", DAY)
+    line = {
+        "thing": key,
+        "name": "BOSCH OVN",
+        "price": 4999,
+        "warranty": 60,
+        "model": "",
+        "serial": "FD12",
+    }
+    raw = {"file": file, "bought": "2026-01-01", "lines": [line]}
+    assert book.use_receipt(raw) == [key]
+    thing = book.things[key]
+    assert (thing["price"], thing["warranty"], thing["serial"]) == (4999, 60, "FD12")
+    assert thing["name"] == "Ovn" and thing["model"] == "HB1"  # det tomme sletter ikke noget
+    # En kvittering, der allerede ligger på tingen, kan læses igen uden at komme på to gange
+    assert book.use_receipt({**raw, "lines": [{**line, "model": "HB2"}]}) == [key]
+    assert thing is not book.things[key] and book.things[key]["model"] == "HB2"
+    assert len(book.things[key]["files"]) == 1
+
+
+def full_book() -> Book:
+    book = Book()
+    oven = book.save_thing({"name": "Ovn", "bought": "2024-02-10", "serial": "S1", "country": "SE"})
+    book.add_file(oven, "bon.pdf", "application/pdf")
+    raw = {"name": "Rens", "every": 2, "thing": oven, "entity": "sensor.x", "limit": 5}
+    task = book.save_task(raw, DAY)
+    book.feel(task, 1, DAY)
+    book.done(task, DAY, 50, "mig")
+    once = book.save_task({"name": "Mal", "next": "2026-01-01"}, DAY)
+    book.done(once, DAY)
+    book.save_task({"name": "Kun føler", "entity": "sensor.y", "limit": 1}, DAY)
+    book.set_settings({"phones": ["mobile_app_a"], "hour": 9})
+    book.news(DAY)
+    return book
+
+
+def test_backup_er_praecis_den_samme_bog() -> None:
+    book = full_book()
+    copy = Book.restore(book.dump(), "DK", DAY + timedelta(days=99))
+    assert copy.dump() == book.dump()
+    # Tilføj er uden virkning på det, der er der, men henter det slettede
+    task = next(k for k, t in book.tasks.items() if t["name"] == "Rens")
+    book.remove_task(task)
+    (oven,) = book.things
+    book.save_thing({**book.things[oven], "id": oven, "name": "Min ovn"})
+    book.add_missing(copy)
+    assert book.things[oven]["name"] == "Min ovn" and task in book.tasks
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda d: d.update(things=[]) or d.update(things=3),
+        lambda d: d["things"].update({"../x": next(iter(d["things"].values()))}),
+        lambda d: next(iter(d["things"].values())).update(name=""),
+        lambda d: next(iter(d["things"].values()))["files"][0].update(id="../../secrets.yaml"),
+        lambda d: next(iter(d["things"].values()))["files"][0].update(type="text/html"),
+        lambda d: next(iter(d["tasks"].values())).update(thing="nej"),
+        lambda d: next(iter(d["tasks"].values()))["history"][0].update(day="i går"),
+        lambda d: d["settings"].update(hour=99),
+    ],
+)
+def test_en_forkert_backup_bliver_afvist(change) -> None:
+    data = full_book().dump()
+    change(data)
+    with pytest.raises(BookError, match="backup"):
+        Book.restore(data, "DK", DAY)
 
 
 def test_glemte_kvitteringer_bliver_ryddet() -> None:

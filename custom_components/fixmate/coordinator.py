@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+import tempfile
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -15,11 +16,12 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .book import Book
+from . import backup
+from .book import Book, BookError
 from .const import DONE, EVENT_DONE, FILES, LATER, SIGNAL, STORAGE_KEY, STORAGE_VERSION
 
 _LOGGER = logging.getLogger(__name__)
-MAX_FILE = 10 * 1024 * 1024
+MAX_FILE = backup.MAX_FILE
 MAGIC = {
     b"\xff\xd8\xff": "image/jpeg",
     b"\x89PNG\r\n\x1a\n": "image/png",
@@ -56,6 +58,7 @@ class FixMate:
         self.book = Book()
         self.store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self.folder = Path(hass.config.path(FILES))
+        self._import: tuple[Path, datetime] | None = None  # en backup, der er set, men ikke valgt
         self._watched: set[str] = set()
         self._stop_watch: CALLBACK_TYPE | None = None
 
@@ -63,6 +66,7 @@ class FixMate:
         self.book = Book(await self.store.async_load(), self.hass.config.country or "DK")
         self.watch()
         self.entry.async_on_unload(self._unwatch)
+        self.entry.async_on_unload(self.forget_import)
         self.entry.async_on_unload(
             async_track_time_change(self.hass, self._hourly, minute=0, second=0)
         )
@@ -129,6 +133,8 @@ class FixMate:
     async def _hourly(self, now: datetime) -> None:
         if dt_util.as_local(now).hour == self.book.settings["hour"]:
             await self.remind()
+        if self._import and now - self._import[1] > timedelta(hours=1):
+            await self.forget_import()
         if gone := self.book.drop_loose(self.today):
             await self.changed()
             await self.drop_files(gone)
@@ -250,6 +256,64 @@ class FixMate:
     def _write(self, file_id: str, data: bytes) -> None:
         self.folder.mkdir(exist_ok=True)
         (self.folder / file_id).write_bytes(data)
+
+    # --- backup ----------------------------------------------------------------------------
+
+    async def export(self) -> Path:
+        """Lav en backup i en midlertidig mappe. Den, der kalder, sletter mappen bagefter."""
+        data = self.book.dump()
+        text = Book(data).dump()  # en kopi, så intet ændrer sig, mens der skrives
+
+        def make() -> Path:
+            path = Path(tempfile.mkdtemp(prefix="fixmate-")) / "backup.zip"
+            try:
+                backup.write(path, text, self.folder, dt_util.now())
+            except OSError:
+                backup.clean(path.parent)
+                raise
+            return path
+
+        return await self.hass.async_add_executor_job(make)
+
+    async def look(self, path: Path) -> dict[str, Any]:
+        """Se, hvad der er i en backup. Filen huskes, til man har valgt."""
+        found = await self.hass.async_add_executor_job(
+            backup.look, path, self.book.home, self.today
+        )
+        await self.forget_import()
+        self._import = (path, dt_util.utcnow())
+        return found[1]
+
+    async def forget_import(self) -> None:
+        if self._import:
+            path, self._import = self._import[0], None
+            await self.hass.async_add_executor_job(backup.clean, path.parent)
+
+    async def use_import(self, replace: bool) -> None:
+        """Hent den backup, der lige er set. Går noget galt, er alt, som det var."""
+        if self._import is None:
+            raise BookError("gone")
+        path = self._import[0]
+        run = self.hass.async_add_executor_job
+        new, _ = await run(backup.look, path, self.book.home, self.today)
+        wanted = new.files()
+        done = await run(backup.unpack, path, self.folder, wanted, file_type)
+        there = await run(lambda: {f for f in wanted if (self.folder / f).is_file()})
+        before = self.book.files()
+        for thing in new.things.values():  # en fil, der mangler i backuppen, skal ikke stå der
+            thing["files"] = [f for f in thing["files"] if f["id"] in there]
+        try:
+            if replace:
+                new.loose = self.book.loose
+                self.book = new
+            else:
+                self.book.add_missing(new)
+        except BookError:
+            await self.drop_files(sorted(done - before))
+            raise
+        await self.changed()
+        await self.drop_files(sorted((before | done) - self.book.files()))
+        await self.forget_import()
 
     async def drop_files(self, ids: list[str]) -> None:
         def remove() -> None:

@@ -14,10 +14,12 @@
 - 💡 **Suggested tasks** for 21 kinds of things, such as cooker hoods, smoke alarms, washing machines, heat pumps, cars and 3D printers.
 - 🔔 **A message on your phone** when a task is due, and again after a week. Tap *Done* or *In a week* in the message.
 - 📟 **Sensors can speak up.** Get a task when e.g. the filter is below 10%.
-- 🧾 **Receipts.** Take a picture or choose a PDF, and put it on one or more things. Purchase date and shop come along.
+- 🧾 **Receipts.** Take a picture or choose a PDF, and put it on one or more things. Purchase date and shop come along, and you can always download it again.
 - ⚖️ **Right to claim and warranty kept apart.** You see clearly when they end, and are told 30 days before.
 - 🔎 **An estimate from the shop.** FixMate knows over 250 shops in Denmark and abroad. You can always choose another length for each thing.
-- ✨ **Let an AI read the receipt** if you like. You check the numbers before they are saved.
+- ✨ **Let an AI read the receipt** if you like. It fills in date, shop, price, model and serial number when they are printed there. You check it before it is saved. It can also read receipts that are already on a thing.
+- 💾 **Export and import.** Download everything as one file, including receipts and manuals. When you import it, you can add what you're missing or replace everything.
+- 🏠 **RoomMate.** Choose a device on the thing, and [RoomMate](https://github.com/Sipper2901/RoomMate) 0.9.0 shows purchase date and warranty when you tap it.
 - 📖 **History and cost**, so you can see what service has cost this year.
 - 🛒 **Needs.** Put the filter on your shopping list with one tap.
 - 📅 The tasks are also a **calendar**, a **to-do list** and a **card** in Home Assistant.

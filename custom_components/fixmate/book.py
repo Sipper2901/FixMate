@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import calendar
 import math
+import re
 import uuid
 from collections.abc import Iterable, Mapping
 from copy import deepcopy
@@ -14,6 +15,9 @@ from .cover import CLAIMS, PRIVATE, estimate
 
 MAX_LOOSE = 20  # kvitteringer, der er sendt, men endnu ikke sat på en ting
 MAX_THINGS, MAX_TASKS, MAX_HISTORY, MAX_FILES = 1000, 2000, 100, 10
+THING_ID = re.compile(r"^[0-9a-f]{12}$")
+FILE_ID = re.compile(r"^[0-9a-f]{32}$")
+FILE_TYPES = ("image/jpeg", "image/png", "image/webp", "application/pdf")
 REMIND_EVERY = 7  # dage mellem beskeder om den samme opgave
 WARRANTY_NOTICE = 30  # dage før garantien udløber
 UNITS = ("days", "weeks", "months", "years")
@@ -78,6 +82,41 @@ def _months(value: Any) -> int | None:
     return None if number is None else int(number)
 
 
+def _file(raw: Mapping[str, Any]) -> dict[str, Any]:
+    if not FILE_ID.match(str(raw["id"])) or raw["type"] not in FILE_TYPES:
+        raise BookError("backup")
+    return {"id": raw["id"], "name": _text(raw["name"]) or "fil", "type": raw["type"]}
+
+
+def _state(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Det på en opgave, man ikke selv skriver: historik, og hvor langt den er."""
+    history = [
+        {
+            "day": date.fromisoformat(h["day"]).isoformat(),
+            "cost": _number(h["cost"], 10_000_000),
+            "note": _text(h["note"], 300),
+            "before": {**_progress(h["before"]), "next": _day(h["before"].get("next"))},
+        }
+        for h in raw["history"][-MAX_HISTORY:]
+    ]
+    return {
+        **_progress(raw),
+        "next": _day(raw["next"]),
+        "closed": bool(raw["closed"]),
+        "history": history,
+    }
+
+
+def _progress(raw: Mapping[str, Any]) -> dict[str, Any]:
+    kept = raw.get("kept")
+    return {
+        "since": _day(raw.get("since")),
+        "told": _day(raw.get("told")),
+        "muted": bool(raw.get("muted")),
+        "kept": {"next": _day(kept["next"])} if kept else None,
+    }
+
+
 class Book:
     """Al data som almindelige ordbøger, så den kan gemmes direkte."""
 
@@ -127,7 +166,7 @@ class Book:
             "claims": _months(raw.get("claims")),
             "warranty": _months(raw.get("warranty")),
             "note": str(raw.get("note") or "").strip()[:1000],
-            "device": _text(raw.get("device"), 100) or old.get("device", ""),
+            "device": _text(raw.get("device", old.get("device", "")), 100),
             "files": old.get("files", []),
         }
         # En ny dato giver en ny besked
@@ -200,32 +239,90 @@ class Book:
         return gone
 
     def use_receipt(self, raw: Mapping[str, Any]) -> list[str]:
-        """Sæt kvitteringen på tingene, og giv dem butik og dato. Alt eller intet."""
-        file = self.loose.get(str(raw.get("file") or ""))
+        """Sæt kvitteringen på tingene, og giv dem butik og dato. Alt eller intet.
+
+        lines er varerne på den: {thing, name, brand, model, serial, price, warranty}. Uden thing
+        bliver varen en ny ting. things er andre ting, der bare skal have kvitteringen."""
+        file = self.file(str(raw.get("file") or ""))
         if file is None:
             raise BookError("gone")
-        old = list(dict.fromkeys(str(k) for k in raw.get("things") or []))
-        new = list(raw.get("new") or [])
-        if not old and not new:
+        lines = list(raw.get("lines") or [])
+        others = [str(k) for k in raw.get("things") or []]
+        if not lines and not others:
             raise BookError("pick")
         given = {k: raw[k] for k in ("shop", "bought", "country") if raw.get(k)}
         before = deepcopy(self.things)
         try:
-            for key in old:
-                self.check_file(key)
-                self.save_thing({**self.things[key], **given, "id": key})
-            if len(old) == 1 and not new:  # én vare på kvitteringen, så prisen er dens
-                own = {k: raw[k] for k in ("price", "warranty") if raw.get(k)}
-                self.save_thing({**self.things[old[0]], **own, "id": old[0]})
-            keys = old + (self.add_many([{**row, **given} for row in new]) if new else [])
+            keys = []
+            for line in lines:
+                key = str(line.get("thing") or "")
+                if key and key not in self.things:
+                    raise BookError("gone")
+                # Tomme felter på kvitteringen sletter ikke det, der allerede står på tingen
+                fields = ("brand", "model", "serial", "price", "warranty")
+                own = {k: line[k] for k in fields if line.get(k) not in (None, "")}
+                old = self.things[key] if key else {"name": line.get("name")}
+                kind = {} if key else {"kind": line.get("kind")}
+                keys.append(self.save_thing({**old, **kind, **given, **own, "id": key}))
+            for key in others:
+                if key not in self.things:
+                    raise BookError("gone")
+                keys.append(self.save_thing({**self.things[key], **given, "id": key}))
+            keys = list(dict.fromkeys(keys))
+            row = {k: file[k] for k in ("id", "name", "type")}
+            for key in keys:
+                if all(f["id"] != row["id"] for f in self.things[key]["files"]):
+                    self.check_file(key)
+                    self.things[key]["files"] = [*self.things[key]["files"], row]
         except Exception:
             self.things = before
             raise
-        for key in keys:
-            row = {k: file[k] for k in ("id", "name", "type")}
-            self.things[key]["files"] = [*self.things[key]["files"], row]
-        del self.loose[file["id"]]
+        self.loose.pop(file["id"], None)
         return keys
+
+    # --- backup ----------------------------------------------------------------------------
+
+    @classmethod
+    def restore(cls, data: Any, home: str, today: date) -> Book:
+        """En bog fra en fil, man selv har valgt. Alt bliver tjekket, som var det skrevet ind."""
+        try:
+            raw = cls(data, home)
+            book = cls(None, home)
+            for key, thing in raw.things.items():
+                if not THING_ID.match(key) or len(book.things) >= MAX_THINGS:
+                    raise BookError("backup")
+                row = book.things.pop(book.save_thing({**thing, "id": ""}))
+                row["files"] = [_file(f) for f in thing["files"][:MAX_FILES]]
+                row["warned"] = [w for w in ("claims", "warranty") if w in thing["warned"]]
+                book.things[key] = row
+            for key, task in raw.tasks.items():
+                if not THING_ID.match(key):
+                    raise BookError("backup")
+                new = book.save_task({**task, "id": ""}, today)
+                book.tasks[key] = book.tasks.pop(new)
+                book.tasks[key].update(_state(task))
+            book.set_settings({k: v for k, v in raw.settings.items() if k in SETTINGS})
+        except (AttributeError, KeyError, TypeError, ValueError) as err:
+            raise BookError("backup") from err
+        return book
+
+    def add_missing(self, other: Book) -> None:
+        """Tag det med fra en backup, som ikke er her i forvejen. Intet bliver ændret."""
+        things = {k: t for k, t in other.things.items() if k not in self.things}
+        tasks = {
+            k: t
+            for k, t in other.tasks.items()
+            if k not in self.tasks
+            and (not t["thing"] or t["thing"] in things or t["thing"] in self.things)
+        }
+        if len(self.things) + len(things) > MAX_THINGS or len(self.tasks) + len(tasks) > MAX_TASKS:
+            raise BookError("full")
+        self.things = {**self.things, **things}
+        self.tasks = {**self.tasks, **tasks}
+
+    def files(self) -> set[str]:
+        """Alle filer, der er i brug."""
+        return {f["id"] for t in self.things.values() for f in t["files"]} | set(self.loose)
 
     # --- garanti og reklamation ------------------------------------------------------------
 
