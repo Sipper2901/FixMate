@@ -71,14 +71,14 @@ def test_udsat_foeler_der_loeser_sig_selv() -> None:
 
 def test_beskeder_kommer_igen_efter_en_uge() -> None:
     book = Book()
-    thing = book.save_thing({"name": "Ovn", "bought": "2024-02-20", "warranty": "24"})
+    thing = book.save_thing({"name": "Ovn", "bought": "2024-02-20", "warranty": "24", "claims": 0})
     key = book.save_task({"name": "Rens", "every": 1, "thing": thing, "next": "2026-01-31"}, DAY)
-    assert book.news(DAY) == ([key], [thing])
+    assert book.news(DAY) == ([key], [(thing, "warranty")])
     assert book.news(DAY + timedelta(days=6)) == ([], [])
     assert book.news(DAY + timedelta(days=7)) == ([key], [])
     # En ny garanti giver en ny besked, men en rettet note gør ikke
     book.save_thing({**book.things[thing], "id": thing, "note": "x"})
-    assert book.things[thing]["warned"]
+    assert book.things[thing]["warned"] == ["warranty"]
     book.save_thing({**book.things[thing], "id": thing, "warranty": 60})
     assert not book.things[thing]["warned"]
 
@@ -117,3 +117,82 @@ def test_ting_tager_opgaver_og_filer_med() -> None:
         book.add_file(thing, str(n), "image/png")
     with pytest.raises(BookError, match="files"):
         book.add_file(thing, "for mange", "image/png")
+
+
+def test_kvittering_til_flere_ting() -> None:
+    book = Book()
+    oven, lamp = (book.save_thing({"name": n}) for n in ("Ovn", "Lampe"))
+    file = book.add_loose("bon.pdf", "application/pdf", DAY)
+    raw = {"file": file, "shop": "Elgiganten", "bought": "2026-01-10", "country": "", "price": 5}
+    with pytest.raises(BookError, match="pick"):
+        book.use_receipt(raw)
+    # Går det galt med den sidste, bliver intet ændret
+    with pytest.raises(BookError, match="name"):
+        book.use_receipt({**raw, "things": [oven], "new": [{"name": ""}]})
+    with pytest.raises(BookError, match="gone"):
+        book.use_receipt({**raw, "things": [oven, "nej"]})
+    assert not book.things[oven]["bought"] and len(book.things) == 2 and file in book.loose
+    keys = book.use_receipt({**raw, "things": [oven, lamp, oven], "new": [{"name": "Tv"}]})
+    assert len(keys) == 3 and not book.loose
+    for key in keys:
+        assert [f["id"] for f in book.things[key]["files"]] == [file]
+        assert book.things[key]["shop"] == "Elgiganten" and not book.things[key]["price"]
+        assert book.ends(key) == {"claims": date(2028, 1, 10), "warranty": None}
+    # Filen slettes først, når den sidste ting slipper den
+    assert not book.remove_file(file, oven) and book.remove_thing(lamp) == []
+    with pytest.raises(BookError, match="gone"):
+        book.remove_file(file, oven)
+    assert book.remove_thing(keys[2]) == [file]
+
+
+def test_en_vare_faar_pris_og_garanti() -> None:
+    book = Book()
+    key = book.save_thing({"name": "Ovn", "price": 1})
+    raw = {"file": book.add_loose("a", "image/png", DAY), "things": [key], "bought": "2026-01-01"}
+    book.use_receipt({**raw, "price": 4999, "warranty": 60})
+    assert book.things[key]["price"] == 4999 and book.things[key]["warranty"] == 60
+
+
+def test_glemte_kvitteringer_bliver_ryddet() -> None:
+    book = Book()
+    old = book.add_loose("a", "image/png", DAY - timedelta(days=2))
+    new = book.add_loose("b", "image/png", DAY)
+    assert book.drop_loose(DAY) == [old] and book.drop_loose(file_id="") == []
+    assert book.file(new) and book.drop_loose(file_id=new) == [new]
+
+
+def test_mange_enheder() -> None:
+    book = Book()
+    assert len(book.add_many([{"name": "A", "device": "1"}, {"name": "B"}])) == 2
+    with pytest.raises(BookError, match="name"):
+        book.add_many([{"name": "C"}, {"name": ""}])
+    assert len(book.things) == 2
+    with pytest.raises(BookError, match="pick"):
+        book.add_many([])
+
+
+def test_egne_valg_vinder_over_skoennet() -> None:
+    book = Book()
+    raw = {"name": "Boremaskine", "kind": "tool", "shop": "Bauhaus", "bought": "2026-01-31"}
+    key = book.save_thing(raw)
+    assert book.ends(key) == {"claims": date(2028, 1, 31), "warranty": date(2031, 1, 31)}
+    book.save_thing({**raw, "id": key, "claims": "36", "warranty": "0"})
+    assert book.ends(key) == {"claims": date(2029, 1, 31), "warranty": None}
+    row = book.public(date(2026, 1, 31))["things"][0]
+    assert row["ends"]["claims"] == "2029-01-31" and row["guess"]["warranty"] == 60
+    assert "warned" not in row
+
+
+def test_data_fra_foerste_udgave() -> None:
+    old = Book()
+    a, b = (old.save_thing({"name": n, "bought": "2026-01-01"}) for n in "AB")
+    data = old.dump()
+    del data["loose"]
+    for key, months in ((a, 24), (b, 60)):
+        for field in ("claims", "country"):
+            del data["things"][key][field]
+        data["things"][key].update(warranty=months, warned=False)
+    book = Book(data)
+    assert book.ends(a) == {"claims": date(2028, 1, 1), "warranty": None}
+    assert book.ends(b)["warranty"] == date(2031, 1, 1)
+    assert Book(book.dump()).dump() == book.dump()

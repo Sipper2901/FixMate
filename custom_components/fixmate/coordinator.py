@@ -31,7 +31,12 @@ SAY = {
     "done": ("Lavet", "Done"),
     "later": ("Om en uge", "In a week"),
     "many": ("{n} opgaver venter", "{n} tasks are waiting"),
-    "ends": ("Garantien på {thing} udløber {day}", "The warranty on {thing} ends {day}"),
+    "warranty": ("Garantien på {thing} udløber {day}", "The warranty on {thing} ends {day}"),
+    "claims": (
+        "Du kan reklamere over fejl på {thing} indtil {day}",
+        "You can claim faults on {thing} until {day}",
+    ),
+    "guess": (" (skøn)", " (estimate)"),
 }
 
 type FixMateEntry = ConfigEntry[FixMate]
@@ -55,7 +60,7 @@ class FixMate:
         self._stop_watch: CALLBACK_TYPE | None = None
 
     async def load(self) -> None:
-        self.book = Book(await self.store.async_load())
+        self.book = Book(await self.store.async_load(), self.hass.config.country or "DK")
         self.watch()
         self.entry.async_on_unload(self._unwatch)
         self.entry.async_on_unload(
@@ -124,6 +129,9 @@ class FixMate:
     async def _hourly(self, now: datetime) -> None:
         if dt_util.as_local(now).hour == self.book.settings["hour"]:
             await self.remind()
+        if gone := self.book.drop_loose(self.today):
+            await self.changed()
+            await self.drop_files(gone)
         self.tell()  # efter midnat er der en dag mindre til alt
 
     async def remind(self) -> None:
@@ -144,10 +152,12 @@ class FixMate:
                 title = self.say("due", title=self.book.title(key))
                 note = self.book.tasks[key]["note"] or self.book.tasks[key]["needs"] or "FixMate"
                 await self._push(title, note, f"fixmate-{key}", actions)
-        for key in ending:
-            ends = self.book.warranty_ends(key)
-            text = self.say("ends", thing=self.book.things[key]["name"], day=f"{ends:%d.%m.%Y}")
-            await self._push("FixMate", text, f"fixmate-warranty-{key}")
+        for key, what in ending:
+            day = self.book.ends(key)[what]
+            text = self.say(what, thing=self.book.things[key]["name"], day=f"{day:%d.%m.%Y}")
+            if self.book.things[key][what] is None:
+                text += self.say("guess")
+            await self._push("FixMate", text, f"fixmate-{what}-{key}")
         if tasks or ending:
             await self.changed()
 
@@ -221,12 +231,18 @@ class FixMate:
     # --- filer -----------------------------------------------------------------------------
 
     async def add_file(self, thing: str, name: str, data: bytes, mime: str) -> str:
-        self.book.check_file(thing)
-        file_id = self.book.add_file(thing, name, mime)
+        """Til en ting, eller uden en ting som en kvittering, der skal læses først."""
+        if thing:
+            file_id = self.book.add_file(thing, name, mime)
+        else:
+            file_id = self.book.add_loose(name, mime, self.today)
         try:
             await self.hass.async_add_executor_job(self._write, file_id, data)
         except OSError:
-            self.book.remove_file(file_id)
+            if thing:
+                self.book.remove_file(file_id, thing)
+            else:
+                self.book.drop_loose(file_id=file_id)
             raise
         await self.changed()
         return file_id

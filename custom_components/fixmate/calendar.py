@@ -28,11 +28,15 @@ class FixMateCalendar(FixMateEntity, CalendarEntity):
             for k in book.tasks
             if (day := book.due(k))
         ]
-        label = "Garantien udløber" if danish else "Warranty ends"
+        labels = {
+            "warranty": "🛡️ {}: Garantien udløber" if danish else "🛡️ {}: Warranty ends",
+            "claims": "⚖️ {}: Reklamation udløber" if danish else "⚖️ {}: Right to claim ends",
+        }
         rows += [
-            (day, f"🛡️ {book.things[k]['name']}: {label}", "")
+            (day, labels[what].format(book.things[k]["name"]), "")
             for k in book.things
-            if (day := book.warranty_ends(k))
+            for what, day in book.ends(k).items()
+            if day
         ]
         return [
             CalendarEvent(start=d, end=d + timedelta(days=1), summary=s, description=n or None)

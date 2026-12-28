@@ -26,9 +26,11 @@ from homeassistant.helpers.http import KEY_HASS
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
+from . import scan
 from .book import BookError
 from .const import DOMAIN, PANEL_URL, SIGNAL, STATIC_URL
 from .coordinator import MAX_FILE, FixMate, FixMateEntry, file_type
+from .cover import estimate
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = ["calendar", "sensor", "todo"]
@@ -157,11 +159,44 @@ async def _later(mate: FixMate, data: dict[str, Any]) -> None:
 
 
 async def _remove_file(mate: FixMate, data: dict[str, Any]) -> None:
-    if mate.book.file(data["id"]) is None:
-        raise BookError("gone")
-    mate.book.remove_file(data["id"])
+    last = mate.book.remove_file(data["id"], data["thing"])
     await mate.changed()
-    await mate.drop_files([data["id"]])
+    if last:
+        await mate.drop_files([data["id"]])
+
+
+async def _things(mate: FixMate, data: dict[str, Any]) -> Any:
+    """Mange enheder på én gang."""
+    keys = mate.book.add_many(data["things"])
+    await mate.changed()
+    return {"ids": keys}
+
+
+async def _estimate(mate: FixMate, data: dict[str, Any]) -> Any:
+    fields = {k: str(data.get(k) or "")[:100] for k in ("shop", "country", "brand", "kind")}
+    return estimate(**fields, home=mate.book.home)
+
+
+async def _read(mate: FixMate, data: dict[str, Any]) -> Any:
+    """Lad AI'en læse en kvittering. Svaret er kun et forslag."""
+    file = mate.book.loose.get(data["id"])
+    if file is None:
+        raise BookError("gone")
+    path, ai = mate.folder / file["id"], mate.book.settings["ai"]
+    return await scan.read(mate.hass, ai, path, file["type"], mate.today)
+
+
+async def _receipt(mate: FixMate, data: dict[str, Any]) -> Any:
+    keys = mate.book.use_receipt(data)
+    await mate.changed()
+    return {"ids": keys}
+
+
+async def _drop(mate: FixMate, data: dict[str, Any]) -> None:
+    """Kvitteringen blev fortrudt, før den kom på en ting."""
+    gone = mate.book.drop_loose(file_id=str(data["id"]))
+    await mate.changed()
+    await mate.drop_files(gone)
 
 
 async def _settings(mate: FixMate, data: dict[str, Any]) -> None:
@@ -189,6 +224,11 @@ ACTIONS: dict[str, Action] = {
     "undo": _undo,
     "later": _later,
     "remove_file": _remove_file,
+    "things": _things,
+    "estimate": _estimate,
+    "read": _read,
+    "receipt": _receipt,
+    "drop": _drop,
     "settings": _settings,
     "test": _test,
     "shop": _shop,
@@ -243,6 +283,7 @@ class UploadView(HomeAssistantView):
         if (mime := file_type(bytes(data))) is None:
             return self.json_message("type", 415)
         try:
+            thing = "" if thing == "receipt" else thing  # endnu ikke sat på en ting
             file_id = await mate.add_file(thing, request.query.get("name", ""), bytes(data), mime)
         except BookError as err:
             return self.json_message(str(err), 400)

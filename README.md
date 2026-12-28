@@ -6,26 +6,45 @@
 
 **Husets servicebog i Home Assistant.** FixMate husker filterskift, service, garantier og kvitteringer og siger til, når noget skal laves.
 
-<img src="docs/overblik.png" width="260" alt="Overblik over opgaver"> <img src="docs/ting.png" width="260" alt="En emhætte med opgaver og kvittering"> <img src="docs/ny.png" width="260" alt="En ny ting med forslag til opgaver">
+<img src="docs/overblik.png" width="260" alt="Overblik over opgaver"> <img src="docs/ting.png" width="260" alt="En emhætte med opgaver og kvittering"> <img src="docs/kvittering.png" width="260" alt="En kvittering til flere ting">
 
 ## Hvad den kan
 
-- 🧰 **Alt i hjemmet ét sted.** Tilføj selv, eller vælg blandt de enheder, Home Assistant allerede kender.
-- 💡 **Forslag til opgaver** til 19 slags ting, fx emhætte, røgalarm, vaskemaskine, varmepumpe, bil og 3D-printer.
+- 🧰 **Alt i hjemmet ét sted.** Tilføj selv, eller sæt hak ved de enheder, Home Assistant allerede kender, og tilføj dem på én gang.
+- 💡 **Forslag til opgaver** til 21 slags ting, fx emhætte, røgalarm, vaskemaskine, varmepumpe, bil og 3D-printer.
 - 🔔 **Besked på telefonen**, når en opgave skal laves, og igen efter en uge. Tryk *Lavet* eller *Om en uge* i beskeden.
 - 📟 **Følere kan sige til.** Få en opgave, når fx filteret er under 10 %.
-- 🛡️ **Garantier.** Du får besked 30 dage før, de udløber.
-- 🧾 **Kvitteringer og manualer** som billede eller PDF på hver ting.
+- 🧾 **Kvitteringer.** Tag et billede eller vælg en PDF, og sæt den på en eller flere ting. Købsdato og butik kommer med.
+- ⚖️ **Reklamation og garanti hver for sig.** Du ser tydeligt, hvornår de udløber, og får besked 30 dage før.
+- 🔎 **Skøn ud fra butikken.** FixMate kender over 250 butikker i Danmark og udlandet. Du kan altid vælge en anden længde på hver ting.
+- ✨ **Lad en AI læse kvitteringen**, hvis du vil. Du ser tallene efter, før de bliver gemt.
 - 📖 **Historik og pris**, så du kan se, hvad service har kostet i år.
 - 🛒 **Skal bruge.** Sæt filteret på din indkøbsliste med ét tryk.
 - 📅 Opgaverne er også en **kalender**, en **huskeliste** og et **kort** i Home Assistant.
+
+## Reklamation og garanti
+
+**Reklamationsretten** er din ret efter loven. **Garantien** er noget ekstra, som butikken eller producenten selv vælger at give.
+
+| Købt i | Skøn på reklamationsret |
+|---|---|
+| Danmark og de fleste EU-lande | 2 år |
+| Sverige, Spanien, Portugal | 3 år |
+| Norge, Island | 5 år for ting, der skal holde længe, ellers 2 år |
+| Holland, Finland | Afhænger af tingen. 2 år er sat som det sikre |
+| Storbritannien, Irland | Op til 6 år, men sværere at bevise med tiden |
+| Uden for Europa eller af en privat | Ukendt, så skriv selv |
+
+Garantien står som ukendt, medmindre butikken har en fast garanti på varen, fx 5 år på el-værktøj fra Bauhaus eller 3 år på Parkside fra Lidl.
+
+**Det er et skøn og ikke juridisk rådgivning.** Det, der står på kvitteringen og hos butikken, gælder. Handler du på en udenlandsk netbutik, der sælger til danskere, gælder de danske regler som regel. Vælg så Danmark under *Købt i*. Læs mere hos [Forbrugerrådet Tænk](https://taenk.dk) og [Forbruger Europa](https://www.forbrugereuropa.dk).
 
 ## Installation
 
 1. Åbn Marketplace (tidligere HACS) i Home Assistant, tryk på de tre prikker, og vælg **Brugerdefinerede repositories**.
 2. Tilføj `https://github.com/Sipper2901/FixMate` som **Integration**, hent FixMate, og genstart. Kræver Home Assistant 2026.2 eller nyere.
 3. Gå til **Indstillinger → Enheder og tjenester → Tilføj integration**, og vælg **FixMate**.
-4. Åbn **FixMate** i menuen, og vælg telefoner under tandhjulet. Tryk *Send en test*.
+4. Åbn **FixMate** i menuen, og vælg telefoner under tandhjulet. Tryk *Send en test*. Vil du have kvitteringer læst, så vælg også en AI.
 
 ## Handlinger
 
@@ -40,7 +59,7 @@ Hændelsen `fixmate_task_done` sendes, hver gang en opgave er lavet.
 ## Godt at vide
 
 - **Forslagene er tommelfingerregler.** Følg altid manualen, især til røgalarmer, varmeanlæg og biler.
-- **Alt bliver i dit hjem.** FixMate bruger ingen sky og ingen konto. Kvitteringerne ligger i mappen `fixmate` ved siden af din opsætning og er med i Home Assistants sikkerhedskopi.
+- **Alt bliver i dit hjem.** FixMate bruger ingen sky og ingen konto. Vælger du en AI, bliver kvitteringen sendt til den, så vælg en lokal, hvis den ikke må forlade huset. Kvitteringerne ligger i mappen `fixmate` ved siden af din opsætning og er med i Home Assistants sikkerhedskopi.
 - Alle, der kan logge ind i Home Assistant, kan se og rette servicebogen, også kvitteringerne.
 - Fjerner du integrationen, bliver servicebogen og filerne liggende, så de er der igen, hvis du sætter den op på ny.
 - En fil må fylde 10 MB, og der er plads til 10 filer pr. ting.

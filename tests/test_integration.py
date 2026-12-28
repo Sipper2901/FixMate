@@ -150,3 +150,42 @@ async def test_filer(hass, entry, hass_client, hass_client_no_auth, tmp_path) ->
     await mate.drop_files(mate.book.remove_thing(thing))
     assert not list(mate.folder.iterdir())
     assert (await client.get(f"/api/fixmate/file/{file}")).status == 404
+
+
+async def test_kvittering_fra_start_til_slut(
+    hass, entry, hass_client, hass_ws_client, tmp_path
+) -> None:
+    mate = entry.runtime_data
+    mate.folder = tmp_path / "fixmate"
+    ws, http = await hass_ws_client(hass), await hass_client()
+    rows = [{"name": "Tv", "device": "1"}, {"name": "Lampe", "device": "2"}]
+    ids = (await ask(ws, "things", {"things": rows}))["result"]["ids"]
+    up = "/api/fixmate/upload/receipt?name=bon.png"
+    file = (await (await http.post(up, data=PNG)).json())["id"]
+    assert (await http.get(f"/api/fixmate/file/{file}")).status == 200
+    assert (await ask(ws, "read", {"id": file}))["error"]["code"] == "no_ai"
+    assert (await ask(ws, "read", {"id": "nej"}))["error"]["code"] == "gone"
+    guess = (await ask(ws, "estimate", {"shop": "Proshop"}))["result"]
+    assert guess["claims"] == 24 and guess["how"] == "shop"
+    data = {"file": file, "things": ids, "shop": "Proshop", "bought": "2026-01-02"}
+    assert (await ask(ws, "receipt", data))["result"]["ids"] == ids
+    assert (await ask(ws, "remove_file", {"id": file, "thing": ids[0]}))["success"]
+    assert (mate.folder / file).exists()  # lampen bruger den stadig
+    assert (await ask(ws, "remove_thing", {"id": ids[1]}))["success"]
+    assert not (mate.folder / file).exists()
+
+    file = (await (await http.post(up, data=PNG)).json())["id"]
+    assert (await ask(ws, "drop", {"id": file}))["success"]
+    assert not list(mate.folder.iterdir()) and not mate.book.loose
+
+
+async def test_besked_om_reklamation(hass, entry) -> None:
+    mate, today = entry.runtime_data, dt_util.now().date()
+    sent = async_mock_service(hass, "notify", "mobile_app_test")
+    mate.book.set_settings({"phones": ["mobile_app_test"]})
+    bought = (today - timedelta(days=715)).isoformat()
+    mate.book.save_thing({"name": "Tv", "bought": bought, "country": "DK"})
+    await mate.remind()
+    await mate.remind()
+    assert len(sent) == 1 and sent[0].data["message"].endswith("(estimate)")
+    assert hass.states.get("calendar.fixmate_plan").attributes["message"].startswith("⚖️ Tv")

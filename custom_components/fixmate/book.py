@@ -10,16 +10,19 @@ from copy import deepcopy
 from datetime import date, timedelta
 from typing import Any
 
-MAX_THINGS, MAX_TASKS, MAX_HISTORY, MAX_FILES = 500, 1000, 100, 10
+from .cover import CLAIMS, PRIVATE, estimate
+
+MAX_LOOSE = 20  # kvitteringer, der er sendt, men endnu ikke sat på en ting
+MAX_THINGS, MAX_TASKS, MAX_HISTORY, MAX_FILES = 1000, 2000, 100, 10
 REMIND_EVERY = 7  # dage mellem beskeder om den samme opgave
 WARRANTY_NOTICE = 30  # dage før garantien udløber
 UNITS = ("days", "weeks", "months", "years")
 KINDS = (
     "other", "washer", "dryer", "dishwasher", "fridge", "oven", "hood", "coffee", "vacuum",
     "ventilation", "heatpump", "heating", "smoke", "bathroom", "roof", "garden", "car", "bike",
-    "computer", "printer3d",
+    "computer", "printer3d", "tool", "tv", "light", "sensor", "phone", "furniture",
 )  # fmt: skip
-SETTINGS: dict[str, Any] = {"phones": [], "hour": 17, "list": ""}
+SETTINGS: dict[str, Any] = {"phones": [], "hour": 17, "list": "", "ai": ""}
 
 
 class BookError(ValueError):
@@ -70,17 +73,34 @@ def _number(value: Any, top: float, low: float = 0) -> float | None:
     return round(number, 2)
 
 
+def _months(value: Any) -> int | None:
+    number = _number(value, 600)
+    return None if number is None else int(number)
+
+
 class Book:
     """Al data som almindelige ordbøger, så den kan gemmes direkte."""
 
-    def __init__(self, data: Mapping[str, Any] | None = None) -> None:
+    def __init__(self, data: Mapping[str, Any] | None = None, home: str = "DK") -> None:
+        self.home = home  # landet, man bor i
         data = deepcopy(dict(data or {}))
         self.things: dict[str, dict[str, Any]] = data.get("things") or {}
         self.tasks: dict[str, dict[str, Any]] = data.get("tasks") or {}
+        self.loose: dict[str, dict[str, Any]] = data.get("loose") or {}
         self.settings: dict[str, Any] = {**SETTINGS, **(data.get("settings") or {})}
+        for thing in self.things.values():
+            if "claims" not in thing:  # fra 0.1.0, hvor garanti og reklamation var ét felt
+                if thing["warranty"] == 24:
+                    thing["warranty"] = None
+                thing.update(claims=None, country="", warned=[])
 
     def dump(self) -> dict[str, Any]:
-        return {"things": self.things, "tasks": self.tasks, "settings": self.settings}
+        return {
+            "things": self.things,
+            "tasks": self.tasks,
+            "loose": self.loose,
+            "settings": self.settings,
+        }
 
     # --- ting ------------------------------------------------------------------------------
 
@@ -91,7 +111,7 @@ class Book:
         if not key and len(self.things) >= MAX_THINGS:
             raise BookError("full")
         old = self.things.get(key, {})
-        warranty = _number(raw.get("warranty"), 600)
+        country = str(raw.get("country") or "")
         row = {
             "name": _text(raw.get("name"), need=True),
             "kind": raw.get("kind") if raw.get("kind") in KINDS else "other",
@@ -102,17 +122,32 @@ class Book:
             "shop": _text(raw.get("shop")),
             "bought": _day(raw.get("bought")),
             "price": _number(raw.get("price"), 10_000_000),
-            "warranty": int(warranty) if warranty else None,  # måneder
+            "country": country if country in CLAIMS or country == PRIVATE else "",
+            # Måneder. None = brug skønnet, 0 = ingen
+            "claims": _months(raw.get("claims")),
+            "warranty": _months(raw.get("warranty")),
             "note": str(raw.get("note") or "").strip()[:1000],
             "device": _text(raw.get("device"), 100) or old.get("device", ""),
             "files": old.get("files", []),
         }
-        # En ny dato for garantien giver en ny besked
-        same = all(row[k] == old.get(k) for k in ("bought", "warranty"))
-        row["warned"] = bool(old.get("warned")) and same
+        # En ny dato giver en ny besked
+        before = self._ends(old) if old else {}
+        now = self._ends(row)
+        row["warned"] = [w for w in old.get("warned", []) if now[w] == before.get(w)]
         key = key or new_id()
         self.things[key] = row
         return key
+
+    def add_many(self, rows: list[Mapping[str, Any]]) -> list[str]:
+        """Mange ting på én gang. Går det galt med én, kommer ingen af dem med."""
+        if not rows:
+            raise BookError("pick")
+        before = dict(self.things)
+        try:
+            return [self.save_thing({**row, "id": ""}) for row in rows]
+        except Exception:
+            self.things = before
+            raise
 
     def remove_thing(self, key: str) -> list[str]:
         """Fjern tingen og dens opgaver. Svarer med de filer, der skal slettes."""
@@ -120,7 +155,7 @@ class Book:
         if thing is None:
             raise BookError("gone")
         self.tasks = {k: t for k, t in self.tasks.items() if t["thing"] != key}
-        return [f["id"] for f in thing["files"]]
+        return [f["id"] for f in thing["files"] if self.file(f["id"]) is None]
 
     def add_file(self, key: str, name: str, mime: str) -> str:
         self.check_file(key)
@@ -135,19 +170,82 @@ class Book:
             raise BookError("files")
 
     def file(self, file_id: str) -> dict[str, Any] | None:
-        return next(
-            (f for t in self.things.values() for f in t["files"] if f["id"] == file_id), None
-        )
+        files = (f for t in self.things.values() for f in t["files"])
+        return self.loose.get(file_id) or next((f for f in files if f["id"] == file_id), None)
 
-    def remove_file(self, file_id: str) -> None:
-        for thing in self.things.values():
-            thing["files"] = [f for f in thing["files"] if f["id"] != file_id]
+    def remove_file(self, file_id: str, key: str) -> bool:
+        """Tag filen af tingen. Sandt, hvis ingen andre ting bruger den mere."""
+        files = self.things[key]["files"] if key in self.things else []
+        if not any(f["id"] == file_id for f in files):
+            raise BookError("gone")
+        self.things[key]["files"] = [f for f in files if f["id"] != file_id]
+        return self.file(file_id) is None
 
-    def warranty_ends(self, key: str) -> date | None:
-        thing = self.things[key]
-        if not thing["bought"] or not thing["warranty"]:
-            return None
-        return add(date.fromisoformat(thing["bought"]), thing["warranty"], "months")
+    # --- kvitteringer ----------------------------------------------------------------------
+
+    def add_loose(self, name: str, mime: str, today: date) -> str:
+        """En kvittering, der skal læses, før den bliver sat på en eller flere ting."""
+        if len(self.loose) >= MAX_LOOSE:
+            raise BookError("full")
+        file = {"id": uuid.uuid4().hex, "name": _text(name) or "fil", "type": mime}
+        self.loose[file["id"]] = {**file, "day": today.isoformat()}
+        return file["id"]
+
+    def drop_loose(self, today: date | None = None, file_id: str = "") -> list[str]:
+        """Den, der blev fortrudt, eller alle fra før i går. Svarer med det, der skal slettes."""
+        old = (today - timedelta(days=1)).isoformat() if today else ""
+        gone = [k for k, f in self.loose.items() if k == file_id or f["day"] < old]
+        for key in gone:
+            del self.loose[key]
+        return gone
+
+    def use_receipt(self, raw: Mapping[str, Any]) -> list[str]:
+        """Sæt kvitteringen på tingene, og giv dem butik og dato. Alt eller intet."""
+        file = self.loose.get(str(raw.get("file") or ""))
+        if file is None:
+            raise BookError("gone")
+        old = list(dict.fromkeys(str(k) for k in raw.get("things") or []))
+        new = list(raw.get("new") or [])
+        if not old and not new:
+            raise BookError("pick")
+        given = {k: raw[k] for k in ("shop", "bought", "country") if raw.get(k)}
+        before = deepcopy(self.things)
+        try:
+            for key in old:
+                self.check_file(key)
+                self.save_thing({**self.things[key], **given, "id": key})
+            if len(old) == 1 and not new:  # én vare på kvitteringen, så prisen er dens
+                own = {k: raw[k] for k in ("price", "warranty") if raw.get(k)}
+                self.save_thing({**self.things[old[0]], **own, "id": old[0]})
+            keys = old + (self.add_many([{**row, **given} for row in new]) if new else [])
+        except Exception:
+            self.things = before
+            raise
+        for key in keys:
+            row = {k: file[k] for k in ("id", "name", "type")}
+            self.things[key]["files"] = [*self.things[key]["files"], row]
+        del self.loose[file["id"]]
+        return keys
+
+    # --- garanti og reklamation ------------------------------------------------------------
+
+    def cover(self, thing: Mapping[str, Any]) -> dict[str, Any]:
+        """Skønnet, og de måneder, der gælder, når ens egne valg er brugt."""
+        guess = estimate(thing["shop"], thing["country"], thing["brand"], thing["kind"], self.home)
+        both = ("claims", "warranty")
+        return {
+            "guess": guess,
+            "months": {k: guess[k] if thing[k] is None else thing[k] for k in both},
+        }
+
+    def _ends(self, thing: Mapping[str, Any]) -> dict[str, date | None]:
+        months = self.cover(thing)["months"]
+        bought = date.fromisoformat(thing["bought"]) if thing["bought"] else None
+        return {k: add(bought, n, "months") if bought and n else None for k, n in months.items()}
+
+    def ends(self, key: str) -> dict[str, date | None]:
+        """{"claims": sidste dag for reklamation, "warranty": sidste dag for garanti}"""
+        return self._ends(self.things[key])
 
     # --- opgaver ---------------------------------------------------------------------------
 
@@ -285,7 +383,7 @@ class Book:
 
     # --- beskeder --------------------------------------------------------------------------
 
-    def news(self, today: date) -> tuple[list[str], list[str]]:
+    def news(self, today: date) -> tuple[list[str], list[tuple[str, str]]]:
         """Opgaver og garantier, der skal sendes besked om nu. De huskes som sendt."""
         tasks = []
         for key in self.waiting(today):
@@ -295,10 +393,12 @@ class Book:
                 tasks.append(key)
         ending = []
         for key, thing in self.things.items():
-            ends = self.warranty_ends(key)
-            if ends and not thing["warned"] and 0 <= (ends - today).days <= WARRANTY_NOTICE:
-                thing["warned"] = True
-                ending.append(key)
+            for what, ends in self.ends(key).items():
+                if what in thing["warned"] or not ends:
+                    continue
+                if 0 <= (ends - today).days <= WARRANTY_NOTICE:
+                    thing["warned"] = [*thing["warned"], what]
+                    ending.append((key, what))
         return tasks, ending
 
     def set_settings(self, raw: Mapping[str, Any]) -> None:
@@ -314,6 +414,8 @@ class Book:
             new["hour"] = int(hour)
         if "list" in raw:
             new["list"] = _text(raw["list"], 255)
+        if "ai" in raw:
+            new["ai"] = _text(raw["ai"], 255)
         self.settings = new
 
     def spent(self, year: int) -> float:
@@ -325,13 +427,14 @@ class Book:
         """Til skærmen, med alt det regnet ud, som den skal vise."""
         things = []
         for key, thing in self.things.items():
-            ends = self.warranty_ends(key)
+            ends = self.ends(key)
             things.append(
                 {
-                    **thing,
+                    **{k: v for k, v in thing.items() if k != "warned"},
                     "id": key,
-                    "ends": ends.isoformat() if ends else None,
-                    "left": (ends - today).days if ends else None,
+                    "guess": self.cover(thing)["guess"],
+                    "ends": {k: d.isoformat() if d else None for k, d in ends.items()},
+                    "left": {k: (d - today).days if d else None for k, d in ends.items()},
                 }
             )
         tasks = []

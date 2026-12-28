@@ -1,10 +1,11 @@
 // FixMates side og kort. Al data kommer fra Home Assistant; her bliver det kun vist.
-import { KINDS, say, TEXT, UNITS, every, when } from "./text.js";
+import { COUNTRIES, KINDS, TEXT, UNITS, every, guessKind, say, when } from "./text.js";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const CSS = `
 :host { display: block; color: var(--primary-text-color); font-family: var(--paper-font-body1_-_font-family, Roboto, sans-serif); --fm: #2f7d6d; --fm-soft: color-mix(in srgb, var(--fm) 14%, transparent); --line: var(--divider-color, #ddd); --card: var(--ha-card-background, var(--card-background-color, #fff)); }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--fm); outline-offset: 2px; }
@@ -38,6 +39,19 @@ small, .sub { color: var(--secondary-text-color); font-size: .85rem; }
 .tile { padding: 12px; text-align: left; overflow-wrap: anywhere; }
 .tile b, .tile small { display: block; }
 .tile .late { color: #b35c00; font-weight: 600; }
+.cover { padding: 12px; margin: 10px 0; border-radius: 14px; background: var(--fm-soft); line-height: 1.7; }
+.cover .warn { color: #b35c00; font-weight: 600; }
+.cover .old { opacity: .65; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
+.chips button { min-height: 40px; padding: 4px 12px; border-radius: 20px; border: 1px solid var(--line); background: var(--card); }
+.chips button.on { background: var(--fm); border-color: var(--fm); color: #fff; }
+.pick { max-height: 40vh; overflow-y: auto; margin-top: 8px; padding: 0 10px; border: 1px solid var(--line); border-radius: 12px; }
+.pick label.check { border-bottom: 1px solid var(--line); padding: 4px 0; }
+.pick label.check:last-child { border: 0; }
+.pick span { min-width: 0; overflow-wrap: anywhere; }
+.pick small { display: block; }
+.file { position: relative; display: inline-flex; align-items: center; margin-top: 10px; color: inherit; font-size: 1rem; }
+.file input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
 .empty { padding: 24px 16px; text-align: center; }
 dialog { width: min(560px, 100vw); max-width: 100vw; max-height: 92vh; border: 0; border-radius: 20px; padding: 0; background: var(--card); color: inherit; }
 dialog::backdrop { background: #0008; }
@@ -59,6 +73,25 @@ details[open] > summary::before { content: "▾"; }
 ha-card { padding: 14px; }
 ha-card .row { border: 0; padding: 8px 0; margin: 0; border-radius: 0; }
 `;
+
+const FILES = "image/jpeg,image/png,image/webp,application/pdf";
+
+/** Et stort foto gøres mindre, så det er hurtigt at sende og let for en AI at læse. */
+async function shrink(file) {
+  if (!file.type.startsWith("image/") || file.size < 1500000) return file;
+  try {
+    const image = await createImageBitmap(file);
+    const scale = Math.min(1, 2400 / Math.max(image.width, image.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(image.width * scale);
+    canvas.height = Math.round(image.height * scale);
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    const small = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.85));
+    return small && small.size < file.size ? small : file;
+  } catch {
+    return file; // kan billedet ikke tegnes, sendes det, som det er
+  }
+}
 
 /** Fælles for siden og kortet: forbindelsen, teksterne og knapperne. */
 class Base extends HTMLElement {
@@ -175,6 +208,13 @@ class Base extends HTMLElement {
     return `<div class="head"><h2>${title}</h2><button class="x" type="button" data-act="close" aria-label="${this.t("close")}">✕</button></div>`;
   }
 
+  /** "2 år" eller "30 måneder" */
+  span(n) {
+    if (!n) return say(this.lang, "none");
+    if (n % 12) return say(this.lang, "months", { n });
+    return n === 12 ? say(this.lang, "year1") : say(this.lang, "years", { n: n / 12 });
+  }
+
   /** Slet kræver to tryk på den samme knap. */
   armed(el) {
     if (el.dataset.armed) return true;
@@ -235,6 +275,7 @@ class Base extends HTMLElement {
 
 class FixMatePanel extends Base {
   tab = "overview";
+  filter = "all";
 
   set narrow(value) {
     this._narrow = value;
@@ -272,12 +313,13 @@ class FixMatePanel extends Base {
     const open = tasks.filter((t) => t.days !== null);
     const now = open.filter((t) => t.days <= 0);
     const soon = open.filter((t) => t.days > 0 && t.days <= 30);
-    const ending = things.filter((t) => t.left !== null && t.left >= 0 && t.left <= 90).sort((a, b) => a.left - b.left);
+    const ending = things.flatMap((t) => ["claims", "warranty"].map((what) => ({ t, what, left: t.left[what], day: t.ends[what] })))
+      .filter((x) => x.left !== null && x.left >= 0 && x.left <= 90).sort((a, b) => a.left - b.left);
     return `<div class="stats"><div class="stat"><b>${things.length}</b><small>${this.t("count")}</small></div><div class="stat"><b>${now.length}</b><small>${this.t("waiting")}</small></div><div class="stat"><b>${esc(this.money(spent))}</b><small>${this.t("spent")}</small></div></div>
       <h2>${this.t("now")}</h2>${now.map((t) => this.row(t)).join("") || `<div class="empty">✅ ${this.t("allGood")}</div>`}
       ${soon.length ? `<h2>${this.t("soon")}</h2>${soon.map((t) => this.row(t)).join("")}` : ""}
-      ${ending.length ? `<h2>${this.t("warranties")}</h2>${ending.map((t) => `<div class="row"><span class="ico">🛡️</span><button class="link t" data-act="thing" data-id="${esc(t.id)}"><b>${esc(t.name)}</b><small>${esc(when(this.lang, t.left))} · ${esc(this.day(t.ends))}</small></button></div>`).join("")}` : ""}
-      <div class="acts"><button class="btn go" data-act="new-thing">＋ ${this.t("addThing")}</button><button class="btn" data-act="new-task">＋ ${this.t("addTask")}</button></div>`;
+      ${ending.length ? `<h2>${this.t("warranties")}</h2>${ending.map((x) => `<div class="row"><span class="ico">${x.what === "claims" ? "⚖️" : "🛡️"}</span><button class="link t" data-act="thing" data-id="${esc(x.t.id)}"><b>${esc(x.t.name)}</b><small>${this.t(x.what)} · ${esc(when(this.lang, x.left))} · ${esc(this.day(x.day))}</small></button></div>`).join("")}` : ""}
+      <div class="acts"><button class="btn go" data-act="new-thing">＋ ${this.t("addThing")}</button><button class="btn" data-act="receipt">🧾 ${this.t("receipt")}</button><button class="btn" data-act="devices">${this.t("fromHa")}</button><button class="btn" data-act="new-task">＋ ${this.t("addTask")}</button></div>`;
   }
 
   area(id) {
@@ -287,13 +329,15 @@ class FixMatePanel extends Base {
 
   list() {
     return `<input class="search" type="search" placeholder="${this.t("search")}" aria-label="${this.t("search")}" value="${esc(this.query || "")}">
+      <div class="chips">${["all", "nodate", "nofile", "covered"].map((k) => `<button class="${this.filter === k ? "on" : ""}" data-act="filter" data-id="${k}" aria-pressed="${this.filter === k}">${this.t(`f_${k}`)}</button>`).join("")}</div>
       <div id="list">${this.tiles()}</div>
-      <div class="acts"><button class="btn go" data-act="new-thing">＋ ${this.t("addThing")}</button><button class="btn" data-act="devices">${this.t("fromHa")}</button></div>`;
+      <div class="acts"><button class="btn go" data-act="new-thing">＋ ${this.t("addThing")}</button><button class="btn" data-act="receipt">🧾 ${this.t("receipt")}</button><button class="btn" data-act="devices">${this.t("fromHa")}</button></div>`;
   }
 
   tiles() {
     const words = (this.query || "").toLowerCase().split(/\s+/).filter(Boolean);
-    const rows = this.data.things.filter((t) => {
+    const keep = { all: () => true, nodate: (t) => !t.bought, nofile: (t) => !t.files.length, covered: (t) => Math.max(t.left.claims ?? -1, t.left.warranty ?? -1) >= 0 }[this.filter];
+    const rows = this.data.things.filter(keep).filter((t) => {
       const text = [t.name, t.brand, t.model, t.serial, t.shop, t.note, this.area(t.area), KINDS[t.kind][1 + this.lang]].join(" ").toLowerCase();
       return words.every((w) => text.includes(w));
     });
@@ -305,8 +349,16 @@ class FixMatePanel extends Base {
     }
     return [...rooms].sort(([a], [b]) => a.localeCompare(b)).map(([room, list]) => `<h2>${esc(room)}</h2><div class="tiles">${list.map((t) => {
       const next = this.data.tasks.find((x) => x.thing === t.id && x.days !== null);
-      return `<button class="tile" data-act="thing" data-id="${esc(t.id)}"><span class="ico">${KINDS[t.kind][0]}</span><b>${esc(t.name)}</b><small>${esc([t.brand, t.model].filter(Boolean).join(" "))}</small>${next ? `<small class="${next.days <= 0 ? "late" : ""}">${esc(next.name)}: ${esc(when(this.lang, next.days))}</small>` : ""}</button>`;
+      return `<button class="tile" data-act="thing" data-id="${esc(t.id)}"><span class="ico">${KINDS[t.kind][0]}</span><b>${esc(t.name)}</b><small>${esc([t.brand, t.model].filter(Boolean).join(" "))}</small>${this.badge(t)}${next ? `<small class="${next.days <= 0 ? "late" : ""}">${esc(next.name)}: ${esc(when(this.lang, next.days))}</small>` : ""}</button>`;
     }).join("")}</div>`).join("");
+  }
+
+  /** Kort på flisen: hvornår den er købt, og hvor længe den er dækket. */
+  badge(t) {
+    if (!t.bought) return "";
+    const last = ["claims", "warranty"].filter((k) => t.ends[k]).sort((a, b) => t.ends[b].localeCompare(t.ends[a]))[0];
+    const cover = last && (t.left[last] < 0 ? say(this.lang, "claimsOver") : say(this.lang, `${last}To`, { day: this.day(t.ends[last]) }));
+    return `<small>🧾 ${esc(this.day(t.bought))}</small>${cover ? `<small>${last === "claims" ? "⚖️" : "🛡️"} ${esc(last === "warranty" && t.left[last] < 0 ? say(this.lang, "warrantyOver") : cover)}</small>` : ""}`;
   }
 
   act(act, data, el) {
@@ -321,15 +373,23 @@ class FixMatePanel extends Base {
     else if (act === "edit-thing") this.thingForm(this.thing(id));
     else if (act === "thing") this.sheet(id);
     else if (act === "devices") this.devices();
-    else if (act === "device") this.fromDevice(id);
-    else if (act === "new-task") this.taskForm({ thing: id || "" });
+    else if (act === "filter") {
+      this.filter = id;
+      this.draw();
+    } else if (act === "receipt") this.receipt(id);
+    else if (act === "pick-all") this.dialog.querySelectorAll(".pick label:not([hidden]) input").forEach((box) => (box.checked = true));
+    else if (act === "open-device") {
+      this.dialog.close();
+      history.pushState(null, "", `/config/devices/device/${id}`);
+      window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+    } else if (act === "new-task") this.taskForm({ thing: id || "" });
     else if (act === "edit-task") this.taskForm(this.task(id));
     else if (act === "undo") this.do("undo", { id });
     else if (act === "file") this.showFile(id);
     else if (act === "shop") this.do("shop", { id }).then((ok) => ok && this.toast(say(this.lang, "shopped")));
     else if (act === "test") this.test(el);
     else if (["remove_thing", "remove_task", "remove_file"].includes(act) && this.armed(el)) {
-      this.do(act, { id }).then((ok) => ok && act !== "remove_file" && this.dialog.close());
+      this.do(act, { id, thing: data.thing }).then((ok) => ok && act !== "remove_file" && this.dialog.close());
     }
     return true;
   }
@@ -341,23 +401,19 @@ class FixMatePanel extends Base {
     if (!thing) return this.dialog.close();
     const top = this.dialog.scrollTop;
     const tasks = this.data.tasks.filter((t) => t.thing === id);
-    const facts = [
-      [thing.brand, thing.model].filter(Boolean).join(" "), thing.serial && `${say(this.lang, "serial")}: ${thing.serial}`, this.area(thing.area),
-      [thing.bought && `${say(this.lang, "bought")} ${this.day(thing.bought)}`, thing.shop, thing.price && this.money(thing.price)].filter(Boolean).join(" · "),
-      thing.ends && (thing.left < 0 ? say(this.lang, "ended") : `🛡️ ${say(this.lang, "under", { day: this.day(thing.ends) })}`), thing.note,
-    ].filter(Boolean);
+    const facts = [[thing.brand, thing.model].filter(Boolean).join(" "), thing.serial && `${say(this.lang, "serial")}: ${thing.serial}`, this.area(thing.area), thing.note].filter(Boolean);
     const past = tasks.flatMap((t) => t.history.map((h) => ({ ...h, name: t.name }))).sort((a, b) => b.day.localeCompare(a.day));
     this.open(`${this.head(`${KINDS[thing.kind][0]} ${esc(thing.name)}`)}
-      <div class="facts">${facts.map((f) => `<div>${esc(f)}</div>`).join("")}</div>
+      <div class="facts">${facts.map((f) => `<div>${esc(f)}</div>`).join("")}</div>${this.cover(thing)}
       <h3>${this.t("tasks")}</h3>${tasks.map((t) => this.taskRow(t)).join("")}
       <div class="acts"><button class="btn" data-act="new-task" data-id="${esc(id)}">＋ ${this.t("addTask")}</button></div>
-      <h3>${this.t("files")}</h3>${thing.files.map((f) => `<div class="row"><button class="link t" data-act="file" data-id="${esc(f.id)}">${f.type === "application/pdf" ? "📄" : "🖼️"} ${esc(f.name)}</button><button class="btn bad" data-act="remove_file" data-id="${esc(f.id)}">${this.t("remove")}</button></div>`).join("")}
-      <label class="btn" style="display:inline-flex;align-items:center;color:inherit">${this.t("addFile")}<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" style="position:absolute;width:1px;min-height:0;height:1px;padding:0;opacity:0"></label>
+      <h3>${this.t("files")}</h3>${thing.files.map((f) => `<div class="row"><button class="link t" data-act="file" data-id="${esc(f.id)}">${f.type === "application/pdf" ? "📄" : "🖼️"} ${esc(f.name)}</button><button class="btn bad" data-act="remove_file" data-id="${esc(f.id)}" data-thing="${esc(id)}">${this.t("remove")}</button></div>`).join("")}
+      <div class="acts"><button class="btn go" data-act="receipt" data-id="${esc(id)}">🧾 ${this.t("receipt")}</button><label class="btn file" style="margin:0">${this.t("addManual")}<input type="file" accept="${FILES}"></label></div>
       ${past.length ? `<h3>${this.t("history")}</h3>${past.slice(0, 30).map((h) => `<div class="facts" style="margin:4px 0">${esc(this.day(h.day))} · ${esc(h.name)}${h.cost ? ` · ${esc(this.money(h.cost))}` : ""}${h.note ? `<br><small>${esc(h.note)}</small>` : ""}</div>`).join("")}` : ""}
       <p class="err" role="alert"></p>
-      <div class="acts"><button class="btn" data-act="edit-thing" data-id="${esc(id)}">${this.t("editThing")}</button><button class="btn bad" data-act="remove_thing" data-id="${esc(id)}">${this.t("remove")}</button></div>`, () => this.sheet(id));
+      <div class="acts"><button class="btn" data-act="edit-thing" data-id="${esc(id)}">${this.t("editThing")}</button>${thing.device && (this._hass.devices || {})[thing.device] && this._hass.user && this._hass.user.is_admin ? `<button class="btn" data-act="open-device" data-id="${esc(thing.device)}">${this.t("openDevice")}</button>` : ""}<button class="btn bad" data-act="remove_thing" data-id="${esc(id)}">${this.t("remove")}</button></div>`, () => this.sheet(id));
     this.dialog.scrollTop = top;
-    this.dialog.querySelector("input[type=file]").addEventListener("change", (e) => this.upload(id, e.target.files[0]));
+    this.dialog.querySelector("input[type=file]").addEventListener("change", (e) => this.send(id, e.target.files[0]));
     return undefined;
   }
 
@@ -370,23 +426,162 @@ class FixMatePanel extends Base {
       ${t.closed ? "" : `<button class="btn go" data-act="done" data-id="${esc(t.id)}">${this.t("done")}</button>`}</div>`;
   }
 
-  async upload(id, file) {
-    if (!file) return;
-    const say_ = (key) => {
-      const place = this.dialog.querySelector(".err");
-      if (place) place.textContent = key ? say(this.lang, key) : "";
+  /** Købsdato, reklamation og garanti samlet, så det kan ses med ét blik. */
+  cover(thing) {
+    const { guess, ends, left, bought, shop, price } = thing;
+    if (!bought) return `<div class="cover"><div class="warn">🧾 ${this.t("noDate")}</div></div>`;
+    const line = (what, icon, none, over) => {
+      const auto = thing[what] === null ? ` <small>(${this.t("isGuess")})</small>` : "";
+      if (!ends[what]) return `<div class="old">${icon} ${this.t(none)}</div>`;
+      if (left[what] < 0) return `<div class="old">${icon} ${this.t(over)} (${esc(this.day(ends[what]))})${auto}</div>`;
+      return `<div class="${left[what] <= 30 ? "warn" : ""}">${icon} ${this.t(`${what}To`, { day: this.day(ends[what]) })} · ${esc(when(this.lang, left[what]))}${auto}</div>`;
     };
-    if (file.size > 10 * 1024 * 1024) return say_("e_size");
-    say_("uploading");
+    const buy = [say(this.lang, "boughtOn", { day: this.day(bought) }), shop && say(this.lang, "at", { shop })].filter(Boolean).join(" ");
+    return `<div class="cover"><div>🧾 <b>${esc(buy)}</b>${price ? ` · ${esc(this.money(price))}` : ""}</div>
+      ${line("claims", "⚖️", "noClaims", "claimsOver")}${line("warranty", "🛡️", "noWarranty", "warrantyOver")}
+      <small>${this.reason(guess, thing.claims === null)}</small></div>`;
+  }
+
+  land(code) {
+    if (code === "PRIVATE") return say(this.lang, "private");
     try {
-      const answer = await this._hass.fetchWithAuth(`/api/fixmate/upload/${id}?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
-      if (answer.ok) return undefined; // siden bliver tegnet igen med filen
-      const code = (await answer.json().catch(() => ({}))).message;
-      say_(TEXT[`e_${code}`] ? `e_${code}` : "e_failed");
+      return new Intl.DisplayNames([this._hass.language || "en"], { type: "region" }).of(code);
     } catch {
-      say_("e_failed");
+      return code;
     }
-    return undefined;
+  }
+
+  /** Hvorfor skønnet er, som det er. */
+  reason(guess, claims = true) {
+    const rows = [];
+    if (claims) rows.push(say(this.lang, `why_${guess.why}`, { land: this.land(guess.country) }));
+    if (claims && guess.how === "guess") rows.push(say(this.lang, "how_guess"));
+    if (guess.gives) rows.push(say(this.lang, `gives_${guess.gives}`));
+    return esc(rows.join(" "));
+  }
+
+  note(key, values) {
+    const place = this.dialog.querySelector(".err");
+    if (place) place.textContent = key ? say(this.lang, key, values) : "";
+  }
+
+  /** Send en fil. Svarer med dens id, eller null når det gik galt og er sagt. */
+  async send(where, file) {
+    if (!file) return null;
+    const small = await shrink(file);
+    if (small.size > 10 * 1024 * 1024) {
+      this.note("e_size");
+      return null;
+    }
+    this.note("uploading");
+    try {
+      const answer = await this._hass.fetchWithAuth(`/api/fixmate/upload/${where}?name=${encodeURIComponent(file.name)}`, { method: "POST", body: small });
+      const body = await answer.json().catch(() => ({}));
+      this.note(answer.ok ? "" : TEXT[`e_${body.message}`] ? `e_${body.message}` : "e_failed");
+      return answer.ok ? body.id : null;
+    } catch {
+      this.note("e_failed");
+      return null;
+    }
+  }
+
+  // --- en kvittering til en eller flere ting ---
+
+  receipt(thing) {
+    this.open(`${this.head(`🧾 ${this.t("receipt")}`)}<p>${this.t("receiptHint")}</p>
+      <label class="btn go file">${this.t("pickFile")}<input type="file" accept="${FILES}"></label><p class="err" role="status"></p>`);
+    this.dialog.querySelector("input[type=file]").addEventListener("change", async (e) => {
+      const input = e.target;
+      input.disabled = true;
+      const box = input.closest(".box");
+      const file = await this.send("receipt", input.files[0]);
+      if (!file) {
+        input.disabled = false;
+        input.value = "";
+        return;
+      }
+      let found = null;
+      if (this.data.settings.ai && box.isConnected) {
+        this.note("reading");
+        found = await this.do("read", { id: file });
+      }
+      // Er vinduet lukket imens, skal kvitteringen ikke blive liggende
+      if (!box.isConnected || !this.dialog.open) this.do("drop", { id: file });
+      else this.receiptForm(file, found, thing, found ? "" : box.querySelector(".err").textContent);
+    });
+  }
+
+  receiptForm(file, found, thing, problem) {
+    const items = (found && found.items) || [];
+    const word = (s) => String(s || "").toLowerCase();
+    // En ting passer, når modellen eller hele navnet står i linjen på kvitteringen
+    const hit = (t) => items.some((i) => (t.model && t.model.length > 2 && word(`${i.name} ${i.model}`).includes(word(t.model))) || word(i.name).includes(word(t.name)));
+    const things = this.data.things.map((t) => ({ t, on: t.id === thing || hit(t) })).sort((a, b) => b.on - a.on);
+    const fresh = items.map((i, n) => `<label class="check"><input type="checkbox" name="new" value="${n}"><span>${KINDS[guessKind(i.name, i.model)][0]} ${esc(i.name)}<small>${esc([i.brand, i.model, i.price && this.money(i.price)].filter(Boolean).join(" · "))}</small></span></label>`).join("");
+    this.open(`${this.head(`🧾 ${this.t("receipt")}`)}${found ? `<p>✨ ${this.t("readOk")}</p>` : ""}<form>
+      <div class="two">${this.field("bought", (found && found.bought) || "", `type="date" max="${this.data.today}"`)}${this.field("shop", (found && found.shop) || "", 'maxlength="80"')}</div>
+      <label>${this.t("country")}<select name="country">${this.lands((found && found.country) || "")}</select></label><small id="why"></small>
+      ${things.length ? `<h3>${this.t("belongs")}</h3><input class="search" type="search" placeholder="${this.t("search")}" aria-label="${this.t("search")}">
+      <div class="pick">${things.map(({ t, on }) => `<label class="check"><input type="checkbox" name="thing" value="${esc(t.id)}" ${on ? "checked" : ""}><span>${KINDS[t.kind][0]} ${esc(t.name)}<small>${esc([t.brand, t.model, this.area(t.area)].filter(Boolean).join(" · "))}</small></span></label>`).join("")}</div>` : ""}
+      ${fresh ? `<h3>${this.t("create")}</h3><div class="pick">${fresh}</div>` : ""}
+      <p class="err" role="alert">${esc(problem || "")}</p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button></div></form>`);
+    this.sift();
+    const form = this.dialog.querySelector("form");
+    this.guessing(form, (guess) => (this.dialog.querySelector("#why").innerHTML = this.reason(guess)));
+    let used = false;
+    this.dialog.addEventListener("close", () => used || this.do("drop", { id: file }), { once: true });
+    this.onSave = async (data) => {
+      const picked = data.getAll("thing");
+      const add = data.getAll("new").map((n) => items[n]).map((i) => ({ ...i, kind: guessKind(i.name, i.model) }));
+      const { price, warranty } = items.length === 1 ? items[0] : {};
+      const saved = await this.do("receipt", { file, shop: data.get("shop"), bought: data.get("bought"), country: data.get("country"), things: picked, new: add, price, warranty });
+      if (!saved) return;
+      used = true;
+      if (thing && picked.includes(thing)) this.sheet(thing);
+      else this.dialog.close();
+      this.toast(say(this.lang, "receiptDone", { n: saved.ids.length }));
+    };
+  }
+
+  /** Søgefeltet over en liste med hak skjuler det, der ikke passer. */
+  sift() {
+    const field = this.dialog.querySelector(".search");
+    if (field) field.addEventListener("input", () => {
+      const words = field.value.toLowerCase().split(/\s+/).filter(Boolean);
+      for (const row of field.parentElement.querySelector(".pick").children) {
+        const text = row.textContent.toLowerCase();
+        row.hidden = !words.every((w) => text.includes(w));
+      }
+    });
+  }
+
+  lands(chosen) {
+    const rows = COUNTRIES.map((c) => [c, this.land(c)]).sort((a, b) => a[1].localeCompare(b[1]));
+    return this.options([["", say(this.lang, "byShop")], ...rows, ["XX", say(this.lang, "outside")], ["PRIVATE", say(this.lang, "private")]], chosen || "");
+  }
+
+  /** Hent et nyt skøn, når butik, land, mærke eller slags bliver ændret. */
+  guessing(form, show) {
+    let timer;
+    let turn = 0;
+    const ask = async () => {
+      const mine = ++turn;
+      const value = (name) => (form.elements[name] ? form.elements[name].value : "");
+      const guess = await this.do("estimate", { shop: value("shop"), country: value("country"), brand: value("brand"), kind: value("kind") });
+      if (guess && mine === turn && form.isConnected) show(guess);
+    };
+    form.addEventListener("input", (e) => {
+      if (!["shop", "country", "brand", "kind"].includes(e.target.name)) return;
+      clearTimeout(timer);
+      timer = setTimeout(ask, 350);
+    });
+    ask();
+  }
+
+  periods(value) {
+    const months = [3, 6, 12, 24, 36, 48, 60, 72, 84, 120, 180, 240, 300];
+    if (value && !months.includes(value)) months.push(value);
+    return this.options([["", say(this.lang, "estimate", { what: "…" })], ["0", say(this.lang, "none")], ...months.sort((a, b) => a - b).map((n) => [String(n), this.span(n)])], value === null || value === undefined ? "" : String(value));
   }
 
   async showFile(id) {
@@ -427,14 +622,21 @@ class FixMatePanel extends Base {
       ${this.field("name", thing.name, 'maxlength="80" required')}
       <label>${this.t("room")}<select name="area">${this.rooms(thing.area)}</select></label>
       ${isNew ? `<div id="ideas"></div>` : ""}
-      <details ${thing.bought || thing.brand ? "open" : ""}><summary>${this.t("more")}</summary>
-        <div class="two">${this.field("brand", thing.brand, 'maxlength="80"')}${this.field("model", thing.model, 'maxlength="80"')}${this.field("bought", thing.bought, 'type="date"')}${this.field("warranty", thing.warranty ?? 24, 'inputmode="numeric"')}${this.field("price", thing.price, 'inputmode="decimal"')}${this.field("shop", thing.shop, 'maxlength="80"')}</div>
+      <details ${isNew && !thing.brand ? "" : "open"}><summary>${this.t("purchase")}</summary>
+        <div class="two">${this.field("bought", thing.bought, 'type="date"')}${this.field("shop", thing.shop, 'maxlength="80"')}${this.field("price", thing.price, 'inputmode="decimal"')}<label>${this.t("country")}<select name="country">${this.lands(thing.country)}</select></label>
+          <label>⚖️ ${this.t("claims")}<select name="claims">${this.periods(thing.claims)}</select></label><label>🛡️ ${this.t("warranty")}<select name="warranty">${this.periods(thing.warranty)}</select></label></div>
+        <small id="why"></small> <small>${this.t("coverHint")}</small>
+        <div class="two">${this.field("brand", thing.brand, 'maxlength="80"')}${this.field("model", thing.model, 'maxlength="80"')}</div>
         ${this.field("serial", thing.serial, 'maxlength="80"')}
         <label>${this.t("note")}<textarea name="note" rows="2" maxlength="1000">${esc(thing.note)}</textarea></label></details>
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button></div></form>`);
     const form = this.dialog.querySelector("form");
+    this.guessing(form, (guess) => {
+      for (const what of ["claims", "warranty"]) form.elements[what].options[0].textContent = say(this.lang, "estimate", { what: guess[what] ? this.span(guess[what]) : say(this.lang, "unknown") });
+      this.dialog.querySelector("#why").innerHTML = this.reason(guess);
+    });
     if (isNew) {
-      let written = !!thing.name;
+      let written = false;
       form.elements.name.addEventListener("input", () => (written = !!form.elements.name.value));
       const ideas = () => {
         const [, da, en, tasks] = KINDS[form.elements.kind.value];
@@ -464,12 +666,24 @@ class FixMatePanel extends Base {
     const rows = Object.values(this._hass.devices || {})
       .filter((d) => d.manufacturer && d.entry_type !== "service" && !d.disabled_by && !taken.has(d.id))
       .sort((a, b) => String(a.name_by_user || a.name).localeCompare(String(b.name_by_user || b.name)));
-    this.open(`${this.head(this.t("fromHa"))}<div style="margin-top:12px">${rows.map((d) => `<div class="row"><button class="link t" data-act="device" data-id="${esc(d.id)}"><b>${esc(d.name_by_user || d.name)}</b><small>${esc([d.manufacturer, d.model, this.area(d.area_id)].filter(Boolean).join(" · "))}</small></button></div>`).join("") || `<p>${this.t("noDevices")}</p>`}</div>`);
-  }
-
-  fromDevice(id) {
-    const d = (this._hass.devices || {})[id];
-    if (d) this.thingForm({ device: id, name: d.name_by_user || d.name, brand: d.manufacturer, model: d.model, serial: d.serial_number, area: d.area_id });
+    if (!rows.length) return this.open(`${this.head(this.t("fromHa"))}<p>${this.t("noDevices")}</p>`);
+    const name = (d) => d.name_by_user || d.name || d.model || d.manufacturer;
+    this.open(`${this.head(this.t("fromHa"))}<p>${this.t("bulkHint")}</p><form>
+      <input class="search" type="search" placeholder="${this.t("search")}" aria-label="${this.t("search")}">
+      <div class="acts"><button class="btn" type="button" data-act="pick-all">${this.t("pickAll")}</button></div>
+      <div class="pick">${rows.map((d) => `<label class="check"><input type="checkbox" name="device" value="${esc(d.id)}"><span>${KINDS[guessKind(name(d), d.model, d.manufacturer)][0]} ${esc(name(d))}<small>${esc([d.manufacturer, d.model, this.area(d.area_id)].filter(Boolean).join(" · "))}</small></span></label>`).join("")}</div>
+      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("addN", { n: 0 })}</button></div></form>`);
+    this.sift();
+    const form = this.dialog.querySelector("form");
+    const count = () => (form.querySelector(".btn.go").textContent = say(this.lang, "addN", { n: new FormData(form).getAll("device").length }));
+    form.addEventListener("change", count);
+    form.querySelector("[data-act=pick-all]").addEventListener("click", () => setTimeout(count));
+    this.onSave = async (data) => {
+      const chosen = data.getAll("device").map((id) => this._hass.devices[id]).filter(Boolean);
+      const things = chosen.map((d) => ({ device: d.id, name: name(d), kind: guessKind(name(d), d.model, d.manufacturer), brand: d.manufacturer, model: d.model, serial: d.serial_number, area: d.area_id }));
+      if (await this.do("things", { things })) this.dialog.close();
+    };
+    return undefined;
   }
 
   // --- en opgave ---
@@ -508,12 +722,15 @@ class FixMatePanel extends Base {
     const phones = Object.keys((this._hass.services || {}).notify || {}).filter((n) => n.startsWith("mobile_app_"));
     for (const p of s.phones) if (!phones.includes(p)) phones.push(p);
     const lists = Object.values(this._hass.states).filter((x) => x.entity_id.startsWith("todo.")).map((x) => [x.entity_id, x.attributes.friendly_name || x.entity_id]);
+    const ais = Object.values(this._hass.states).filter((x) => x.entity_id.startsWith("ai_task.")).map((x) => [x.entity_id, x.attributes.friendly_name || x.entity_id]);
+    if (s.ai && !ais.some(([id]) => id === s.ai)) ais.unshift([s.ai, s.ai]);
     if (s.list && !lists.some(([id]) => id === s.list)) lists.unshift([s.list, s.list]);
     this.open(`${this.head(this.t("settings"))}<form><h3>${this.t("phones")}</h3>
       ${phones.map((p) => `<label class="check"><input type="checkbox" name="phone" value="${esc(p)}" ${s.phones.includes(p) ? "checked" : ""}>${esc(p.replace("mobile_app_", "").replaceAll("_", " "))}</label>`).join("") || `<p class="sub">${this.t("noPhones")}</p>`}
       <small>${this.t("remindHint")}</small>
       <label>${this.t("hour")}<select name="hour">${this.options(Array.from({ length: 24 }, (_, h) => [String(h), `${String(h).padStart(2, "0")}:00`]), String(s.hour))}</select></label>
       <label>${this.t("list")}<select name="list">${this.options([["", say(this.lang, "noList")], ...lists], s.list)}</select></label>
+      <label>${this.t("ai")}<select name="ai">${this.options([["", say(this.lang, "noAi")], ...ais], s.ai)}</select></label><small>${this.t("aiHint")}</small>
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="test">${this.t("test")}</button></div></form>`);
     this.onSave = async (data) => {
       if (await this.saveSettings(data)) this.dialog.close();
@@ -521,7 +738,7 @@ class FixMatePanel extends Base {
   }
 
   saveSettings(data) {
-    return this.do("settings", { settings: { phones: data.getAll("phone"), hour: data.get("hour"), list: data.get("list") } });
+    return this.do("settings", { settings: { phones: data.getAll("phone"), hour: data.get("hour"), list: data.get("list"), ai: data.get("ai") } });
   }
 
   /** Testen gemmer først, så den går til de telefoner, der er sat hak ved. */
@@ -567,7 +784,7 @@ class FixMateCard extends Base {
   act(act, data, el) {
     if (super.act(act, data, el)) return true;
     history.pushState(null, "", "/fixmate");
-    window.dispatchEvent(new Event("location-changed"));
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
     return true;
   }
 }
