@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 
 from .book import BookError
 from .cover import CLAIMS
@@ -137,7 +136,10 @@ async def think(
             file.unlink(missing_ok=True)
 
     try:
-        await hass.async_add_executor_job(copy)
+        try:
+            await hass.async_add_executor_job(copy)
+        except OSError as err:
+            raise BookError("media") from err
         result = await ai_task.async_generate_data(
             hass,
             task_name=name,
@@ -151,9 +153,9 @@ async def think(
                 for _, file, mime in copies
             ],
         )
-    except OSError as err:
-        raise BookError("media") from err
-    except HomeAssistantError as err:
+    except BookError:
+        raise
+    except Exception as err:  # AI'en er en andens, og en timeout ligner en fejl på disken
         raise BookError("ai") from err
     finally:
         await hass.async_add_executor_job(clean)
