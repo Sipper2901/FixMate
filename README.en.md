@@ -85,6 +85,7 @@ The event `fixmate_task_done` is sent every time a task is done.
 
 ## Good to know
 
+- **Diagnostics:** if something is wrong, open *Settings → Devices & services → FixMate → ⋮ → Download diagnostics*. The file shows how the app is set up, but no names, addresses, notes or codes.
 - **The suggestions are rules of thumb.** Always follow the manual, especially for smoke alarms, heating and cars.
 - **Everything stays in your home.** FixMate uses no cloud and no account. If you choose an AI, the receipt is sent to it, so pick a local one if it mustn't leave the house. Receipts are kept in the folder `fixmate` next to your configuration and are part of Home Assistant's backup.
 - Anyone who can sign in to Home Assistant can see and edit the service log, including the receipts.

@@ -149,3 +149,19 @@ async def test_saetningerne_kan_hoeres(hass, entry) -> None:  # noqa: F811
         "conversation", "process", data, blocking=True, return_response=True
     )
     assert "can't find that thing" in answer["response"]["speech"]["plain"]["speech"]
+
+
+async def test_rettet_mens_der_bliver_sendt(hass, entry) -> None:  # noqa: F811
+    mate, sent = entry.runtime_data, []
+    ends = {"name": "Ovn", "bought": "2024-12-30", "warranty": 24}
+    one, two = mate.book.save_thing(ends), mate.book.save_thing({**ends, "name": "Vask"})
+
+    async def notify(call):
+        sent.append(call.data["message"])
+        mate.book.things.pop(two, None)
+        mate.book.things[one].update(warranty=None, bought=None)
+
+    hass.services.async_register("notify", "mobile_app_a", notify)
+    mate.book.set_settings({"phones": ["mobile_app_a"]})
+    await mate.remind()  # må ikke gå i stykker, for så bliver det hele sendt igen
+    assert any("Ovn" in x for x in sent) and any("Vask" in x for x in sent)

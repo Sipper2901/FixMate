@@ -551,11 +551,18 @@ class FixMate:
         if not any(has("notify", phone) for phone in self.book.settings["phones"]):
             return
         tasks, ending = self.book.news(self.today)
+        # Alle tekster laves først, for noget kan blive rettet eller fjernet, mens der sendes
+        ends = []
+        for key, what in ending:
+            thing, day = self.book.things[key], self.book.ends(key)[what]
+            text = self.say(what, thing=thing["name"], day=f"{day:%d.%m.%Y}")
+            if thing[what] is None:
+                text += self.say("guess")
+            ends.append(("FixMate", text, f"fixmate-{what}-{key}"))
         if len(tasks) > SINGLE:
             names = "\n".join(f"• {self.book.title(k)}" for k in tasks[:10])
             await self._push(self.say("many", n=len(tasks)), names, "fixmate")
         else:
-            # Alle tekster laves først, for en opgave kan blive fjernet, mens der sendes
             rows = []
             for key in tasks:
                 actions = [
@@ -567,14 +574,8 @@ class FixMate:
                 rows.append((title, note, f"fixmate-{key}", actions))
             for row in rows:
                 await self._push(*row)
-        for key, what in ending:
-            if key not in self.book.things:
-                continue
-            day = self.book.ends(key)[what]
-            text = self.say(what, thing=self.book.things[key]["name"], day=f"{day:%d.%m.%Y}")
-            if self.book.things[key][what] is None:
-                text += self.say("guess")
-            await self._push("FixMate", text, f"fixmate-{what}-{key}")
+        for row in ends:
+            await self._push(*row)
         if tasks or ending:
             await self.changed()
 

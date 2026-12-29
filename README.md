@@ -85,6 +85,7 @@ Hændelsen `fixmate_task_done` sendes, hver gang en opgave er lavet.
 
 ## Godt at vide
 
+- **Fejlrapport:** driller noget, så åbn *Indstillinger → Enheder & tjenester → FixMate → ⋮ → Download diagnostik*. Filen viser, hvordan appen er sat op, men ingen navne, adresser, noter eller koder.
 - **Forslagene er tommelfingerregler.** Følg altid manualen, især til røgalarmer, varmeanlæg og biler.
 - **Alt bliver i dit hjem.** FixMate bruger ingen sky og ingen konto. Vælger du en AI, bliver kvitteringen sendt til den, så vælg en lokal, hvis den ikke må forlade huset. Kvitteringerne ligger i mappen `fixmate` ved siden af din opsætning og er med i Home Assistants sikkerhedskopi.
 - Alle, der kan logge ind i Home Assistant, kan se og rette servicebogen, også kvitteringerne.
