@@ -360,6 +360,7 @@ class Book:
         """En bog fra en fil, man selv har valgt. Alt bliver tjekket, som var det skrevet ind."""
         try:
             raw = cls(data, home)
+            raw.let_go()
             book = cls(None, home)
             for key, thing in raw.things.items():
                 if not THING_ID.match(key) or len(book.things) >= MAX_THINGS:
@@ -380,6 +381,12 @@ class Book:
         except (AttributeError, KeyError, TypeError, ValueError) as err:
             raise BookError("backup") from err
         return book
+
+    def let_go(self) -> None:
+        """Er tingen slettet, og bliver kun opgaven lagt tilbage, hører den til hjemmet."""
+        for task in self.tasks.values():
+            if task["thing"] and task["thing"] not in self.things:
+                task["thing"] = ""
 
     def add_missing(self, other: Book) -> None:
         """Tag det med fra en backup, som ikke er her i forvejen. Intet bliver ændret."""

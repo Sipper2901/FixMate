@@ -209,7 +209,6 @@ def test_backup_er_praecis_den_samme_bog() -> None:
         lambda d: next(iter(d["things"].values())).update(name=""),
         lambda d: next(iter(d["things"].values()))["files"][0].update(id="../../secrets.yaml"),
         lambda d: next(iter(d["things"].values()))["files"][0].update(type="text/html"),
-        lambda d: next(iter(d["tasks"].values())).update(thing="nej"),
         lambda d: next(iter(d["tasks"].values()))["history"][0].update(day="i går"),
         lambda d: d["settings"].update(hour=99),
     ],
