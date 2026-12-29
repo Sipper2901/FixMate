@@ -870,6 +870,7 @@ class FixMate:
         """Læg det, der lige blev slettet, tilbage, og filerne med."""
         if not self.regrets.use(key):
             return False
+        self.book.let_go()
 
         def show() -> None:
             for file_id in self.book.files():

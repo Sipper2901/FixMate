@@ -1,0 +1,28 @@
+{
+  "states": {
+    "sensor.timer": {"state": "$n", "attributes": {"unit_of_measurement": "h"}},
+    "sensor.filter": {"state": "40", "attributes": {"unit_of_measurement": "%"}}
+  },
+  "calls": [
+    {"action": "thing", "data": {"thing": {"name": "$[Bil|Ovn|Vask]", "kind": "other", "bought": "2025-05-01", "price": "999", "warranty": 24}, "tasks": [{"name": "Rens", "next": "$day", "every": 3, "unit": "months"}]}},
+    {"action": "thing", "data": {"thing": {"id": "$things", "name": "Rettet", "bought": "2025-05-01"}}},
+    {"action": "remove_thing", "data": {"id": "$things"}},
+    {"action": "task", "data": {"task": {"name": "Olie", "thing": "$things", "next": "$day", "every": 6, "unit": "$[days|weeks|months|years]", "needs": "Olie"}}},
+    {"action": "task", "data": {"task": {"name": "Filter", "thing": "$things", "entity": "sensor.filter", "limit": 10, "below": true}}},
+    {"action": "task", "data": {"task": {"name": "Service", "thing": "$things", "count": "printmate:p1:hours", "per": 100}}},
+    {"action": "task", "data": {"task": {"id": "$tasks", "name": "Rettet", "next": "$day"}}},
+    {"action": "done", "data": {"id": "$tasks", "cost": "$n", "note": "Selv", "saved": "$n"}},
+    {"action": "done", "data": {"id": "$tasks"}},
+    {"action": "undo", "data": {"id": "$tasks"}},
+    {"action": "later", "data": {"id": "$tasks", "days": "$n"}},
+    {"action": "remove_task", "data": {"id": "$tasks"}},
+    {"action": "part", "data": {"thing": "$things", "part": {"name": "Pose", "number": "X1", "url": "https://example.com/x"}}},
+    {"action": "part", "data": {"thing": "$parts^", "part": {"id": "$parts", "name": "Rettet"}}},
+    {"action": "remove_part", "data": {"thing": "$parts^", "id": "$parts"}},
+    {"action": "things", "data": {"things": [{"name": "Lampe"}, {"name": "Stol", "device": "abc"}]}},
+    {"action": "tag", "data": {"id": "$things", "tag": "mit-maerke"}},
+    {"action": "device", "data": {"device": "abc"}},
+    {"action": "estimate", "data": {"shop": "Elgiganten", "country": "DK", "brand": "Bosch", "kind": "appliance"}},
+    {"action": "settings", "data": {"settings": {"hour": "$n", "voice": true}}}
+  ]
+}
