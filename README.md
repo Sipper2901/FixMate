@@ -12,6 +12,8 @@
 
 - 🧰 **Alt i hjemmet ét sted.** Tilføj selv, eller sæt hak ved de enheder, Home Assistant allerede kender, og tilføj dem på én gang.
 - 💡 **Forslag til opgaver** til 21 slags ting, fx emhætte, røgalarm, vaskemaskine, varmepumpe, bil og 3D-printer.
+- 🔩 **Reservedele.** Skriv, hvilke dele en ting bruger, hvor mange der er tilbage, og hvor de ligger. Er der få tilbage, kan du sætte dem på indkøbslisten med ét tryk.
+- ↩️ **Sendes retur.** Skriv den sidste dag for at sende en ting tilbage, så får du besked, før det er for sent.
 - 🔔 **Besked på telefonen**, når en opgave skal laves, og igen efter en uge. Tryk *Lavet* eller *Om en uge* i beskeden.
 - 🏷️ **Mærke på tingen.** Print en QR-kode, eller brug et NFC-mærke. Scan det, så kommer tingen frem med manual og opgaver. På iPhone kommer den som en besked, du trykker på.
 - 💬 **Spørg manualen.** Skriv *Hvad betyder E24?*, så svarer din AI ud fra den manual, du har lagt ind. Kvitteringer sendes ikke med. Svaret kan være forkert.
@@ -55,8 +57,12 @@ Tryk på ✨ øverst. Menuen er den samme i alle syv apps og viser kun det, dine
 - 🎉 **Gæster** og 🧳 **Vi rejser.** Ét tryk gør alle apps klar til gæsterne eller sætter hjemmet på pause, til I er hjemme igen.
 - 💰 **Sparet.** Hvad apps'ene har sparet dig for denne måned og i år. Skøn er markeret.
 - 🔔 **Beskeder.** Ro om natten, vent til jeg er hjemme, og flere beskeder samlet til én. Røg, vand, ure og andet, der haster, kommer altid igennem.
+- 🔎 **Søg i det hele.** Skriv fx *boremaskine*, så leder den i alle dine Mate-apps på én gang.
+- 📅 **Ugens overblik.** Affald, opgaver, aftensmad, fødselsdage og garanti de næste syv dage. Vælg en telefon, så kommer det også som én besked om ugen.
+- ↩️ **Fortryd.** Når du sletter noget, er der en knap til at lægge det tilbage lige bagefter.
 - 🚀 **Kom i gang.** Se, hvad appen selv har fundet i dit Home Assistant, og sæt det op med ét tryk.
 - 💾 **Backup af alle apps.** Ét tryk giver én fil med det hele fra alle dine Mate-apps, også fotos, kvitteringer og 3D-modeller. Når du henter den ind igen, ser du først, hvad der er i den, og vælger, hvilke apps den skal bruges til. Adgangskoder og nøgler er ikke med. Gem filen et sted, hvor kun du kan komme til den.
+- 🗓️ **Backup af sig selv.** Slå det til, så bliver der gemt en backup hver uge i mappen `mates_backup` ved siden af din opsætning, og de fire nyeste bliver gemt. Tryk *Prøv*, så ser du, om den kan bruges, uden at noget bliver ændret. Tag en kopi ned på din computer en gang imellem, for mappen ligger på den samme disk.
 
 Går noget galt i længere tid, fx fordi en valgt telefon ikke findes mere, eller den valgte AI er væk, står det under **Indstillinger → Reparationer** i Home Assistant. Det forsvinder af sig selv, når det er i orden igen.
 

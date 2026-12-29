@@ -10,7 +10,11 @@ from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+)
 
 from custom_components.fixmate.book import Book
 from custom_components.fixmate.const import DOMAIN
@@ -180,7 +184,7 @@ async def test_kvittering_fra_start_til_slut(
 
     file = (await (await http.post(up, data=PNG)).json())["id"]
     assert (await ask(ws, "drop", {"id": file}))["success"]
-    assert not list(mate.folder.iterdir()) and not mate.book.loose
+    assert not [f for f in mate.folder.iterdir() if f.suffix != ".gone"] and not mate.book.loose
 
 
 async def test_besked_om_reklamation(hass, entry) -> None:
@@ -302,3 +306,63 @@ async def test_det_der_er_galt_staar_under_reparationer(hass, entry) -> None:
     assert mate.problems() == {}
     mate.book.settings.update(phones=["mobile_app_væk"], ai="ai_task.væk")
     assert set(mate.problems()) == {"phone:mobile_app_væk", "ai:ai_task.væk"}
+
+
+async def test_fortryd_en_sletning(hass, entry, hass_ws_client, tmp_path) -> None:
+    mate, ws = entry.runtime_data, await hass_ws_client(hass)
+    mate.folder = tmp_path / "fixmate"
+    tv = mate.book.save_thing({"name": "Tv"})
+    file = await mate.add_file(tv, "bon", PNG, "image/png")
+    mate.book.save_task({"name": "Støv af", "thing": tv, "every": 1}, mate.today)
+    before = json.loads(json.dumps(mate.book.dump()))
+
+    async def undo(key):
+        data = {"app": "fixmate", "key": key}
+        await ws.send_json_auto_id({"type": "mates/do", "action": "undo", "data": data})
+        return (await ws.receive_json())["success"]
+
+    key = (await ask(ws, "remove_thing", {"id": tv}))["result"]["undo"]
+    assert not mate.book.things and not mate.book.tasks and not (mate.folder / file).exists()
+    assert await undo(key) and mate.book.dump() == before
+    assert (mate.folder / file).read_bytes() == PNG
+    # Ti minutter efter er filen helt væk, og så kan det ikke fortrydes
+    key = (await ask(ws, "remove_file", {"id": file, "thing": tv}))["result"]["undo"]
+    assert len(list(mate.folder.iterdir())) == 1
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=12))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not list(mate.folder.iterdir())
+    # Efter en genstart er der ryddet op
+    (mate.folder / f"{file}.gone").write_bytes(PNG)
+    mate._sweep()
+    assert not list(mate.folder.iterdir())
+
+
+async def test_reservedele_og_returfrist(hass, entry, hass_ws_client) -> None:
+    mate, ws = entry.runtime_data, await hass_ws_client(hass)
+    sent = async_mock_service(hass, "notify", "mobile_app_test")
+    shopped = async_mock_service(hass, "todo", "add_item")
+    mate.book.set_settings({"phones": ["mobile_app_test"], "list": "todo.indkob"})
+    back = (mate.today + timedelta(days=3)).isoformat()
+    vent = mate.book.save_thing({"name": "Ventilation", "back": back})
+    part = {"name": "HEPA-filter", "number": "ABC-1", "url": "https://butik.example/abc"}
+    key = (await ask(ws, "part", {"thing": vent, "part": part}))["result"]["id"]
+    for bad, why in (("javascript:alert(1)", "url"), ("https://a b", "url"), ("ftp://x", "url")):
+        row = {"thing": vent, "part": {**part, "url": bad}}
+        assert (await ask(ws, "part", row))["error"]["code"] == why
+    assert (await ask(ws, "shop_part", {"thing": vent, "id": key}))["success"]
+    task = {"name": "Skift", "thing": vent, "needs": "hepa-filter", "next": back}
+    todo = mate.book.save_task(task, mate.today)
+    assert (await ask(ws, "shop", {"id": todo}))["success"]
+    assert [c.data["item"] for c in shopped] == ["HEPA-filter (ABC-1)"] * 2
+    # Rettes tingen, bliver delene, og alt kommer med i en backup
+    mate.book.save_thing({**mate.book.things[vent], "id": vent, "name": "Anlæg"})
+    again = type(mate.book).restore(mate.book.dump(), "DK", mate.today)
+    assert again.things == mate.book.things and again.things[vent]["parts"][0]["number"] == "ABC-1"
+    await mate.remind()
+    await mate.remind()
+    assert [c.data["title"] for c in sent].count("Sending Anlæg back?") == 1
+    assert {r["icon"] for r in mate.week()} == {"🔧", "↩️"}
+    assert any("ABC-1" in r["text"] for r in mate.find())
+    gone = (await ask(ws, "remove_part", {"thing": vent, "id": key}))["result"]
+    assert not mate.book.things[vent]["parts"] and await mate.undo(gone["undo"])
+    assert mate.book.things[vent]["parts"][0]["id"] == key
