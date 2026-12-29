@@ -277,3 +277,28 @@ async def test_nyt_navn_i_huskelisten(hass, entry) -> None:
     data = {"entity_id": "todo.fixmate_tasks", "item": key, "rename": "Ovn: Rens grundigt"}
     await hass.services.async_call("todo", "update_item", data, blocking=True)
     assert mate.book.title(key) == "Ovn: Rens grundigt"
+
+
+async def test_med_i_den_samlede_backup(hass, entry, tmp_path) -> None:
+    """Gennem ✨-menuen: lav filen, ødelæg alt, og hent det ind igen."""
+    hass.config.language = "da"
+    mate, menu = entry.runtime_data, hass.data["mates_hub"]
+    mate.folder = tmp_path / "fixmate"
+    tv = mate.book.save_thing({"name": "Tv"})
+    file = await mate.add_file(tv, "bon", PNG, "image/png")
+    before = json.loads(json.dumps(mate.book.dump()))
+    assert (await menu.backup())["apps"] == ["FixMate"]
+    await mate.drop_files(mate.book.remove_thing(tv))
+    assert not (mate.folder / file).exists()
+    seen = await menu.look(menu.made[0])
+    assert seen["apps"][0]["state"] == "ok" and "1 filer" in seen["apps"][0]["text"]
+    assert len(await menu.restore(["fixmate"], True)) == 2
+    assert json.loads(json.dumps(mate.book.dump())) == before
+    assert (mate.folder / file).read_bytes() == PNG
+
+
+async def test_det_der_er_galt_staar_under_reparationer(hass, entry) -> None:
+    mate = entry.runtime_data
+    assert mate.problems() == {}
+    mate.book.settings.update(phones=["mobile_app_væk"], ai="ai_task.væk")
+    assert set(mate.problems()) == {"phone:mobile_app_væk", "ai:ai_task.væk"}

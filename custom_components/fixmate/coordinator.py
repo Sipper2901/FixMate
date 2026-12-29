@@ -21,7 +21,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
-from . import backup, hub, mates, post, scan
+from . import backup, copies, hub, mates, post, problems, scan
 from .book import COUNTER, Book, BookError
 from .const import (
     DOMAIN,
@@ -46,6 +46,10 @@ MAGIC = {
 }
 SINGLE = 3  # flere opgaver end det samles i én besked
 SAY = {
+    "backup": (
+        "{things} ting, {tasks} opgaver og {files} filer",
+        "{things} things, {tasks} tasks and {files} files",
+    ),
     "due": ("Tid til: {title}", "Time for: {title}"),
     "done": ("Lavet", "Done"),
     "later": ("Om en uge", "In a week"),
@@ -153,8 +157,14 @@ class FixMate:
         self.entry.async_on_unload(self.hass.bus.async_listen("tag_scanned", self._scanned))
         self.speak.listen()
         self.entry.async_on_unload(self.speak.stop)
+        problems.Problems(self.hass, self.entry, self.problems)
         for signal in (mates.APPS, mates.NEWS):
             self.entry.async_on_unload(async_dispatcher_connect(self.hass, signal, self._mates))
+
+    def problems(self) -> problems.Found:
+        """Det, der er galt lige nu, til Reparationer."""
+        out = problems.phones(self.hass, self.book.settings["phones"])
+        return out | problems.entity(self.hass, "ai", "AI", self.book.settings["ai"])
 
     @property
     def today(self):
@@ -196,6 +206,9 @@ class FixMate:
                 saved=self.for_saved,
                 receipt=self.mate_receipt,
                 insurance=self.insurance,
+                backup=self.export,
+                look_backup=self.look_backup,
+                use_backup=self.use_backup,
             )
         )
 
@@ -745,6 +758,24 @@ class FixMate:
         await self.changed()
         await self.drop_files(sorted((before | done) - self.book.files()))
         await self.forget_import()
+
+    async def look_backup(self, path: Path) -> str:
+        """Til den samlede backup af alle Mate-apps."""
+        try:
+            _, found = await self.hass.async_add_executor_job(
+                backup.look, path, self.book.home, self.today
+            )
+        except BookError as err:
+            raise copies.CopyError(str(err)) from err
+        return self.say("backup", **{k: found[k] for k in ("things", "tasks", "files")})
+
+    async def use_backup(self, path: Path) -> bool:
+        try:
+            await self.look(path)
+            await self.use_import(True)
+        except BookError as err:
+            raise copies.CopyError(str(err)) from err
+        return True
 
     async def drop_files(self, ids: list[str]) -> None:
         def remove() -> None:
