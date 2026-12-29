@@ -25,7 +25,7 @@ def write(target: Path, data: dict[str, Any], folder: Path, made: datetime) -> N
     head = {"app": "fixmate", "version": VERSION, "made": made.isoformat(), "data": data}
     names = dict.fromkeys(f["id"] for t in data["things"].values() for f in t["files"])
     # Billeder og PDF er pakket i forvejen, så de bliver bare lagt ned
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED) as box:
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED, strict_timestamps=False) as box:
         box.writestr(NAME, json.dumps(head, ensure_ascii=False), zipfile.ZIP_DEFLATED)
         for name in names:
             if (folder / name).is_file():

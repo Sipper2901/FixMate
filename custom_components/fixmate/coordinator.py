@@ -503,7 +503,7 @@ class FixMate:
                 blocking=True,
                 return_response=True,
             )
-        except (HomeAssistantError, vol.Invalid):
+        except Exception:  # listen kan være en andens integration
             return set()
         rows = ((answer or {}).get(entity) or {}).get("items") or []
         return {str(r.get("summary") or "").casefold() for r in rows}
@@ -671,7 +671,7 @@ class FixMate:
                 {"entity_id": self.book.settings["list"], "item": text},
                 blocking=True,
             )
-        except (HomeAssistantError, vol.Invalid) as err:
+        except Exception as err:  # listen kan være en andens integration
             if not quiet:
                 raise
             _LOGGER.warning("%s kunne ikke komme på listen: %s", text, err)

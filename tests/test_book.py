@@ -1,7 +1,8 @@
 """Servicebogen uden Home Assistant."""
 
+import os
 import zipfile
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -296,3 +297,14 @@ def test_en_backup_med_oedelagt_indhold(tmp_path) -> None:
         backup.look(path, "DK", DAY)
     with pytest.raises(BookError, match="backup"):
         backup.unpack(path, tmp_path / "ud", {"a"}, lambda raw: "x")
+
+
+def test_en_fil_fra_foer_1980_stopper_ikke_backuppen(tmp_path) -> None:
+    """En computer uden ur skriver 1970 på filerne, og det kan en zip-fil ikke rumme."""
+    book = Book()
+    key = book.save_thing({"name": "Ovn"})
+    file = book.add_file(key, "Manual", "application/pdf")
+    (tmp_path / file).write_bytes(b"%PDF-1.7")
+    os.utime(tmp_path / file, (0, 0))
+    backup.write(tmp_path / "ud.zip", book.dump(), tmp_path, datetime(2026, 12, 29, tzinfo=UTC))
+    assert backup.look(tmp_path / "ud.zip", "DK", DAY)[1]["missing"] == 0

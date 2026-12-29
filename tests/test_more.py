@@ -100,6 +100,9 @@ async def test_spoerg_manualen(hass, entry, hass_ws_client, tmp_path) -> None:  
     with patch("homeassistant.components.ai_task.async_generate_data", generate):
         found = (await ask(client, "ask", question))["result"]
         assert (await ask(client, "ask", {"id": key, "question": " "}))["error"]["code"]
+    slow = patch("homeassistant.components.ai_task.async_generate_data", side_effect=TimeoutError)
+    with slow:  # det er AI'en, der ikke svarer, og ikke mediemappen, der mangler
+        assert (await ask(client, "ask", question))["error"]["code"] == "ai"
     assert found == {"text": "Tøm filteret.", "files": ["Recorder.pdf"]}
     assert "Bosch X1" in asked["instructions"] and "Danish" in asked["instructions"]
     assert not list(tmp_path.iterdir())
@@ -165,3 +168,17 @@ async def test_rettet_mens_der_bliver_sendt(hass, entry) -> None:  # noqa: F811
     mate.book.set_settings({"phones": ["mobile_app_a"]})
     await mate.remind()  # må ikke gå i stykker, for så bliver det hele sendt igen
     assert any("Ovn" in x for x in sent) and any("Vask" in x for x in sent)
+
+
+async def test_en_liste_der_ikke_svarer(hass, entry) -> None:  # noqa: F811
+    async def slow(_call):
+        raise TimeoutError
+
+    mate = entry.runtime_data
+    mate.book.settings["list"] = "todo.sky"
+    hass.services.async_register("todo", "add_item", slow)
+    hass.services.async_register("todo", "get_items", slow, supports_response="only")
+    assert await mate._on_list() == set()
+    assert not await mate.shop("Filter", quiet=True)
+    with pytest.raises(TimeoutError):
+        await mate.shop("Filter")
