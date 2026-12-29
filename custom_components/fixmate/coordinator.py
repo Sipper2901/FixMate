@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -12,13 +13,15 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from homeassistant.util import slugify
 
-from . import backup, mates
+from . import backup, hub, mates, post, scan
 from .book import COUNTER, Book, BookError
 from .const import (
     DOMAIN,
@@ -30,7 +33,9 @@ from .const import (
     SIGNAL,
     STORAGE_KEY,
     STORAGE_VERSION,
+    TAG,
 )
+from .speak import Speak, listed
 
 _LOGGER = logging.getLogger(__name__)
 MAX_FILE = backup.MAX_FILE
@@ -59,7 +64,54 @@ SAY = {
         "Der er garanti indtil {day}. Find kvitteringen frem.",
         "It is under warranty until {day}. Find the receipt.",
     ),
+    "scanned": ("Der er intet, der skal laves nu.", "Nothing is due right now."),
+    "scan_due": ("Skal laves: {names}", "Due: {names}"),
+    "open": ("Åbn", "Open"),
+    "saved": ("Repareret på garantien", "Repaired under warranty"),
+    "track": ("Hold styr på {name}", "Keep track of {name}"),
+    "v_did": ("Godt. {title} er lavet.", "Good. {title} is done."),
+    "v_which": ("Hvilken mener du: {names}?", "Which one do you mean: {names}?"),
+    "v_no_task": ("Den opgave kan jeg ikke finde.", "I can't find that task."),
+    "v_due": ("Det her venter: {names}.", "These are waiting: {names}."),
+    "v_no_thing": ("Den ting kan jeg ikke finde.", "I can't find that thing."),
+    "v_warranty": (
+        "Der er garanti på {thing} til {day}.",
+        "{thing} is under warranty until {day}.",
+    ),
+    "v_claims": (
+        "Du kan reklamere over fejl på {thing} indtil {day}.",
+        "You can claim faults on {thing} until {day}.",
+    ),
+    "v_over": ("{thing} er ikke dækket mere.", "{thing} is no longer covered."),
+    "v_unknown": (
+        "Jeg ved ikke, hvornår {thing} er købt.",
+        "I don't know when {thing} was bought.",
+    ),
 }
+SENTENCES = {
+    "did": [
+        "{task} er (skiftet|renset|afkalket|smurt|efterset|vedligeholdt)",
+        "(i have|i've|we have|we've) (changed|cleaned|descaled|serviced) the {task}",
+    ],
+    "due": [
+        "hvad (skal|trænger til at) (vedligeholdes|blive vedligeholdt|fikses)",
+        "what needs (maintenance|fixing)",
+    ],
+    "cover": [
+        "er der [stadig] garanti på {thing}",
+        "(is|are) [the|my] {thing} [still] under warranty",
+    ],
+}
+# De store maskiner, som det giver mening at foreslå med det samme
+BIG = (
+    ("dryer", r"dryer|tørretumbler"), ("dishwasher", r"dishwasher|opvaskemaskine"),
+    ("washer", r"washer|washing machine|vaskemaskine"), ("fridge", r"fridge|refrigerator|køleskab"),
+    ("oven", r"\boven\b|\bovn\b"), ("coffee", r"coffee|espresso|kaffemaskine"),
+    ("vacuum", r"vacuum|støvsuger|roborock|roomba"), ("heatpump", r"heat ?pump|varmepumpe"),
+    ("printer3d", r"3d.?print|bambu|prusa"),
+)  # fmt: skip
+RECEIPT = re.compile(r"kvit|recei|faktura|invoice|\border|\bbon\b", re.I)
+READ = 3  # så mange filer får AI'en med til ét spørgsmål
 
 type FixMateEntry = ConfigEntry[FixMate]
 
@@ -83,6 +135,9 @@ class FixMate:
         self._stop_watch: CALLBACK_TYPE | None = None
         self._shopping = False
         self._shop_again = dt_util.utcnow()
+        self.speak = Speak(
+            hass, "FixMate", SENTENCES, self.spoken, lambda: self.book.settings["voice"]
+        )
 
     async def load(self) -> None:
         self.book = Book(await self.store.async_load(), self.hass.config.country or "DK")
@@ -95,6 +150,9 @@ class FixMate:
         self.entry.async_on_unload(
             self.hass.bus.async_listen("mobile_app_notification_action", self._pressed)
         )
+        self.entry.async_on_unload(self.hass.bus.async_listen("tag_scanned", self._scanned))
+        self.speak.listen()
+        self.entry.async_on_unload(self.speak.stop)
         for signal in (mates.APPS, mates.NEWS):
             self.entry.async_on_unload(async_dispatcher_connect(self.hass, signal, self._mates))
 
@@ -108,6 +166,7 @@ class FixMate:
 
     async def changed(self) -> None:
         """Gem, og fortæl det til skærme og enheder."""
+        self.speak.listen()
         self.watch()
         self.count()
         await self.store.async_save(self.book.dump())
@@ -132,6 +191,11 @@ class FixMate:
                 today=self.for_today,
                 task=self.mate_task,
                 thing=self.mate_thing,
+                setup=self.setup,
+                use_setup=self.use_setup,
+                saved=self.for_saved,
+                receipt=self.mate_receipt,
+                insurance=self.insurance,
             )
         )
 
@@ -152,6 +216,145 @@ class FixMate:
                 }
             )
         return rows
+
+    def for_saved(self) -> list[dict[str, Any]]:
+        month = f"{self.today:%Y-%m}"
+        row = {"id": "warranty", "icon": "🛡️", "text": self.say("saved"), "guess": False}
+        return [{**row, "month": self.book.saved(month), "year": self.book.saved(month[:4])}]
+
+    def insurance(self) -> list[dict[str, Any]]:
+        """Alle ting med pris og kvittering, så RoomMate kan lave en liste for hvert rum."""
+        keep = ("name", "brand", "model", "serial", "price", "bought", "shop", "area", "files")
+        rows = self.book.things.items()
+        return [{"id": key, **{k: thing[k] for k in keep}} for key, thing in rows]
+
+    async def mate_receipt(self, photo: bytes, ending: str) -> dict[str, str] | None:
+        """Et foto af en kvittering fra scanneren. Den bliver læst, når siden åbner."""
+        if len(photo) > MAX_FILE or (mime := file_type(photo)) is None:
+            return None
+        file_id = await self.add_file("", f"kvittering.{ending}", photo, mime)
+        return {"url": f"/{PANEL_URL}?receipt={file_id}"}
+
+    # --- kom i gang ------------------------------------------------------------------------
+
+    def _machines(self) -> list[dict[str, str]]:
+        """Maskiner i Home Assistant, der ikke er i servicebogen endnu."""
+        have = {t["device"] for t in self.book.things.values() if t["device"]}
+        found = []
+        for device in dr.async_get(self.hass).devices.values():
+            if device.entry_type is not None or device.disabled or device.id in have:
+                continue
+            name = device.name_by_user or device.name or ""
+            text = f"{name} {device.model or ''}".casefold()
+            kind = next((k for k, words in BIG if re.search(words, text)), "")
+            if name and kind:
+                row = {"name": name[:80], "kind": kind, "device": device.id}
+                row.update(brand=device.manufacturer or "", model=device.model or "")
+                found.append({**row, "area": device.area_id or ""})
+        return found[:12]
+
+    def setup(self) -> list[dict[str, Any]]:
+        """Det, FixMate selv har fundet i Home Assistant."""
+        rows = [
+            {"id": m["device"], "icon": "🔧", "text": self.say("track", name=m["name"]),
+             "done": False, "value": m} for m in self._machines()
+        ]  # fmt: skip
+        settings = self.book.settings
+        chosen = {"phones": settings["phones"], "ai": settings["ai"]}
+        return [*rows, *hub.setup_rows(self.hass, self.danish, chosen)]
+
+    async def use_setup(self, ids: list[str]) -> None:
+        for row in self.setup():
+            if row["done"] or row["id"] not in ids:
+                continue
+            if row["id"] in ("phones", "ai"):
+                self.book.set_settings({row["id"]: row["value"]})
+            else:
+                self.book.save_thing(row["value"])
+        await self.changed()
+
+    @property
+    def danish(self) -> bool:
+        return (self.hass.config.language or "en").startswith("da")
+
+    # --- mærker på tingene -----------------------------------------------------------------
+
+    async def _scanned(self, event: Event) -> None:
+        """Et QR- eller NFC-mærke blev scannet: vis tingen på den telefon, der gjorde det."""
+        tag = str(event.data.get("tag_id") or "")
+        key = tag.removeprefix(TAG) if tag.startswith(TAG) else self.book.by_tag(tag)
+        if (thing := self.book.things.get(key)) is None:
+            return
+        device = dr.async_get(self.hass).async_get(str(event.data.get("device_id") or ""))
+        for entry_id in device.config_entries if device else ():
+            entry = self.hass.config_entries.async_get_entry(entry_id)
+            if entry is None or entry.domain != "mobile_app":
+                continue
+            phone = f"mobile_app_{slugify(entry.data.get('device_name') or '')}"
+            url = f"/{PANEL_URL}?thing={key}"
+            if str(entry.data.get("os_name") or "").casefold() == "android":
+                # Android kan åbne siden med det samme. En iPhone skal have en besked at trykke på
+                await self._send(
+                    phone, {"message": "command_webview", "data": {"command": url}}, "now"
+                )
+                return
+            due = [k for k in self.book.waiting(self.today) if self.book.tasks[k]["thing"] == key]
+            names = listed([self.book.tasks[k]["name"] for k in due], self.danish)
+            text = self.say("scan_due", names=names) if due else self.say("scanned")
+            data: dict[str, Any] = {"tag": f"fixmate-scan-{key}", "url": url, "clickAction": url}
+            data["actions"] = [{"action": "URI", "title": self.say("open"), "uri": url}]
+            if len(due) == 1:
+                data["actions"].append({"action": DONE + due[0], "title": self.say("done")})
+            row = {"title": thing["name"], "message": text, "data": data}
+            await self._send(phone, row, "now")
+            return
+
+    # --- spørg manualen --------------------------------------------------------------------
+
+    async def ask(self, key: str, question: str) -> dict[str, Any]:
+        """Spørg om en ting. Kvitteringer bliver aldrig sendt med."""
+        if key not in self.book.things:
+            raise BookError("gone")
+        thing = self.book.things[key]
+        files = [
+            f for f in thing["files"] if not f.get("receipt") and not RECEIPT.search(f["name"])
+        ]
+        files.sort(key=lambda f: f["type"] != "application/pdf")
+        rows = [(self.folder / f["id"], f["type"]) for f in files[:READ]]
+        text = await scan.ask(self.hass, self.book.settings["ai"], thing, question, rows)
+        return {"text": text, "files": [f["name"] for f in files[:READ]]}
+
+    # --- stemme ----------------------------------------------------------------------------
+
+    async def spoken(self, what: str, slots: dict[str, str]) -> str:
+        if what == "due":
+            names = [self.book.title(k) for k in self.book.waiting(self.today)][:8]
+            if not names:
+                return self.say("scanned")
+            return self.say("v_due", names=listed(names, self.danish))
+        if what == "did":
+            keys = self.book.hear(slots.get("task", ""), self.today)
+            if not keys:
+                return self.say("v_no_task")
+            if len(keys) > 1:
+                names = [self.book.title(k) for k in keys[:5]]
+                return self.say("v_which", names=listed(names, self.danish))
+            title = self.book.title(keys[0])
+            await self.done(keys[0])
+            return self.say("v_did", title=title)
+        wanted = slots.get("thing", "").casefold()
+        for key, thing in self.book.things.items():
+            name = thing["name"].casefold()
+            if not wanted or not (wanted in name or wanted.startswith(name)):
+                continue
+            if not thing["bought"]:
+                return self.say("v_unknown", thing=thing["name"])
+            ends = self.book.ends(key)
+            for kind in ("warranty", "claims"):
+                if (day := ends[kind]) and day >= self.today:
+                    return self.say(f"v_{kind}", thing=thing["name"], day=f"{day:%d.%m.%Y}")
+            return self.say("v_over", thing=thing["name"])
+        return self.say("v_no_thing")
 
     async def mate_task(self, data: dict[str, Any]) -> dict[str, Any]:
         """En anden app har set en fejl. Opgaven kommer på tingen, og garantien står med."""
@@ -369,37 +572,42 @@ class FixMate:
             await self.changed()
 
     async def test(self) -> int:
-        return await self._push("FixMate", "🔧 ✓", "fixmate-test")
+        return await self._push("FixMate", "🔧 ✓", "fixmate-test", level="now")
 
     async def _push(
-        self, title: str, message: str, tag: str, actions: list[dict[str, str]] | None = None
+        self,
+        title: str,
+        message: str,
+        tag: str,
+        actions: list[dict[str, str]] | None = None,
+        level: str = "normal",
     ) -> int:
         """Send til de valgte telefoner. Svarer med, hvor mange der fik den."""
         data: dict[str, Any] = {"tag": tag, "url": "/fixmate", "clickAction": "/fixmate"}
         if actions:
             data["actions"] = actions
-        sent = 0
-        for phone in self.book.settings["phones"]:
-            if not self.hass.services.has_service("notify", phone):
-                continue
-            try:
-                await self.hass.services.async_call(
-                    "notify", phone, {"title": title, "message": message, "data": data}, True
-                )
-                sent += 1
-            except HomeAssistantError as err:
-                _LOGGER.warning("Beskeden til %s kunne ikke sendes: %s", phone, err)
-        return sent
+        row = {"title": title, "message": message, "data": data}
+        sent = [await self._send(p, row, level) for p in self.book.settings["phones"]]
+        return sum(sent)
+
+    async def _send(self, phone: str, row: dict[str, Any], level: str) -> bool:
+        if not self.hass.services.has_service("notify", phone):
+            return False
+        try:
+            await post.send(self.hass, phone, row, level)
+        except HomeAssistantError as err:
+            _LOGGER.warning("Beskeden til %s kunne ikke sendes: %s", phone, err)
+            return False
+        return True
 
     async def _clear(self, key: str) -> None:
         for phone in self.book.settings["phones"]:
             if self.hass.services.has_service("notify", phone):
-                await self.hass.services.async_call(
-                    "notify",
-                    phone,
-                    {"message": "clear_notification", "data": {"tag": f"fixmate-{key}"}},
-                    False,
-                )
+                gone = {"message": "clear_notification", "data": {"tag": f"fixmate-{key}"}}
+                try:
+                    await post.send(self.hass, phone, gone, "now")
+                except (HomeAssistantError, vol.Invalid) as err:
+                    _LOGGER.warning("Beskeden på %s kunne ikke fjernes: %s", phone, err)
 
     async def _pressed(self, event: Event) -> None:
         action = str(event.data.get("action") or "")
@@ -411,9 +619,11 @@ class FixMate:
 
     # --- det, man kan gøre -----------------------------------------------------------------
 
-    async def done(self, key: str, cost: Any = None, note: Any = "", day: Any = None) -> None:
+    async def done(
+        self, key: str, cost: Any = None, note: Any = "", day: Any = None, saved: Any = None
+    ) -> None:
         told = self.book.tasks.get(key, {}).get("told")
-        self.book.done(key, self.today, cost, note, day)
+        self.book.done(key, self.today, cost, note, day, saved)
         self.hass.bus.async_fire(EVENT_DONE, {"task": key, "name": self.book.title(key)})
         await self.changed()
         if told:

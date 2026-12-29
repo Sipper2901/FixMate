@@ -13,6 +13,10 @@
 - 🧰 **Everything in your home in one place.** Add it yourself, or tick the devices Home Assistant already knows and add them all at once.
 - 💡 **Suggested tasks** for 21 kinds of things, such as cooker hoods, smoke alarms, washing machines, heat pumps, cars and 3D printers.
 - 🔔 **A message on your phone** when a task is due, and again after a week. Tap *Done* or *In a week* in the message.
+- 🏷️ **A label on the thing.** Print a QR code or use an NFC tag. Scan it, and the thing opens with its manual and tasks. On iPhone it arrives as a message you tap.
+- 💬 **Ask the manual.** Write *What does E24 mean?*, and your AI answers from the manual you added. Receipts are not sent. The answer can be wrong.
+- 🛡️ **Saved by the warranty.** Enter what a free repair would have cost, and it is counted.
+- 🎙️ **Talk to Assist:** *I've changed the filter*, *What needs maintenance?* or *Is the washing machine under warranty?*
 - 📟 **Sensors can speak up.** Get a task when e.g. the filter is below 10%.
 - 🧾 **Receipts.** Take a picture or choose a PDF, and put it on one or more things. Purchase date and shop come along, and you can always download it again.
 - ⚖️ **Right to claim and warranty kept apart.** You see clearly when they end, and are told 30 days before.
@@ -41,6 +45,17 @@
 The warranty is shown as unknown unless the shop has a fixed one, such as 5 years on power tools from Bauhaus in Denmark or 3 years on Parkside from Lidl.
 
 **This is an estimate, not legal advice.** What the receipt and the shop say applies. If a foreign online shop sells to your country, your own country's rules usually apply. Then choose your country under *Bought in*. Read more at [ECC-Net](https://www.eccnet.eu).
+
+## ✨ All Mate apps in one
+
+Tap ✨ at the top. The menu is the same in all seven apps and only shows what your apps can use.
+
+- ☀️ **Today.** The most important things from every app in one place. In the evening it also shows what is open or on before you go to bed.
+- 📷 **Scan anything.** Take a photo of a receipt, a bottle, a filament spool, a parcel message or a rating plate, and the right app opens with the fields filled in. It needs an AI that can read photos. The photo is only sent to the one you have chosen in Home Assistant.
+- 🎉 **Guests** and 🧳 **We're going away.** One tap gets every app ready for your guests, or puts the home on pause until you are back.
+- 💰 **Saved.** What the apps have saved you this month and this year. Estimates are marked.
+- 🔔 **Notifications.** Quiet at night, wait until I'm home, and several messages gathered into one. Smoke, water, timers and other urgent things always get through.
+- 🚀 **Get started.** See what the app has found in your Home Assistant and set it up with one tap.
 
 ## Together with the other Mate apps
 

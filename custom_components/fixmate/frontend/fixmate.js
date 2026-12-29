@@ -1,5 +1,7 @@
 // FixMates side og kort. Al data kommer fra Home Assistant; her bliver det kun vist.
 import { dress, lookCss, lookTitle, openLook, wear } from "./look.js";
+import { hubTitle, openHub } from "./hub.js";
+import { qrSvg } from "./qr.js";
 import { COUNTRIES, KINDS, TEXT, UNITS, every, guessKind, say, when } from "./text.js";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -12,7 +14,8 @@ button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--fm); outline-offset: 2px; }
 .page { min-height: 100vh; background: var(--primary-background-color, #f4f4f4); padding-bottom: 40px; }
 header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 10px 12px; padding-top: max(10px, env(safe-area-inset-top)); background: var(--fm); color: var(--on, #fff); }
-header h1 { margin: 0; font-size: 1.2rem; flex: 1; }
+header h1 { margin: 0; font-size: 1.2rem; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 420px) { header { gap: 0; padding-inline: 6px; } header h1 { font-size: 1.05rem; padding-left: 4px; } }
 header button { width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent; font-size: 1.3rem; }
 nav { display: flex; gap: 8px; padding: 12px; max-width: 900px; margin: 0 auto; }
 nav button { flex: 1; min-height: 44px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
@@ -261,6 +264,12 @@ class Base extends HTMLElement {
     return el !== null;
   }
 
+  /** Har tingen garanti eller reklamationsret lige nu? */
+  covered(task) {
+    const thing = this.thing(task.thing);
+    return !!thing && Math.max(thing.left.claims ?? -1, thing.left.warranty ?? -1) >= 0;
+  }
+
   doneForm(id) {
     const task = this.task(id);
     if (!task) return;
@@ -269,6 +278,7 @@ class Base extends HTMLElement {
       <label>${this.t("doneTitle")}<input type="date" name="day" value="${today}" max="${today}" required></label>
       <label>${this.t("cost")}<input name="cost" inputmode="decimal"></label>
       <label>${this.t("who")}<input name="note" maxlength="300"></label>
+      ${this.covered(task) ? `<label>🛡️ ${this.t("savedCost")}<input name="saved" inputmode="decimal"></label>` : ""}
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("done")}</button></div></form>`);
     this.onSave = async (form) => {
       if (await this.do("done", { id, ...Object.fromEntries(form) })) this.dialog.close();
@@ -288,14 +298,16 @@ class FixMatePanel extends Base {
   /** Et link som /fixmate?thing=… åbner tingen, fx fra RoomMate. */
   follow() {
     const ask = this.data && location.pathname.startsWith("/fixmate") && new URLSearchParams(location.search);
-    if (!ask || !(ask.has("thing") || ask.has("new"))) return;
+    if (!ask || !["thing", "new", "receipt"].some((x) => ask.has(x))) return;
     history.replaceState(history.state, "", location.pathname);
     const id = ask.get("thing");
-    if (id) this.thing(id) && setTimeout(() => this.sheet(id));
+    if (ask.get("receipt")) setTimeout(() => this.readReceipt(ask.get("receipt")));
+    else if (id) this.thing(id) && setTimeout(() => this.sheet(id));
     else {
       // En pakke fra PostMate er en ny ting
-      const name = ask.get("new").slice(0, 80);
-      setTimeout(() => this.thingForm({ name, kind: guessKind(name), shop: (ask.get("shop") || "").slice(0, 80), bought: "" }));
+      const get = (key) => (ask.get(key) || "").slice(0, 80);
+      const name = get("new");
+      setTimeout(() => this.thingForm({ name, kind: guessKind(name, get("model")), shop: get("shop"), brand: get("brand"), model: get("model"), serial: get("serial"), bought: "" }));
     }
   }
 
@@ -307,6 +319,7 @@ class FixMatePanel extends Base {
     const body = !this.data ? `<div class="empty">${this.t(this.failed ? "off" : "loading")}</div>` : this.tab === "overview" ? this.overview() : this.list();
     this.main.innerHTML = `<div class="page"><header>
         <button data-act="menu" aria-label="${this.t("menu")}">☰</button><h1>🔧 FixMate</h1>
+        <button data-act="hub" aria-label="${esc(hubTitle(this._hass))}" title="${esc(hubTitle(this._hass))}">✨</button>
         <button data-act="look" aria-label="${esc(lookTitle(this._hass))}" title="${esc(lookTitle(this._hass))}">🎨</button>
         ${this.data ? `<button data-act="settings" aria-label="${this.t("settings")}">⚙️</button>` : ""}</header>
       <nav>${["overview", "things"].map((k) => `<button class="${this.tab === k ? "on" : ""}" data-act="tab" data-id="${k}" aria-pressed="${this.tab === k}">${this.t(k)}</button>`).join("")}</nav>
@@ -350,7 +363,7 @@ class FixMatePanel extends Base {
     return `<input class="search" type="search" placeholder="${this.t("search")}" aria-label="${this.t("search")}" value="${esc(this.query || "")}">
       <div class="chips">${["all", "nodate", "nofile", "covered"].map((k) => `<button class="${this.filter === k ? "on" : ""}" data-act="filter" data-id="${k}" aria-pressed="${this.filter === k}">${this.t(`f_${k}`)}</button>`).join("")}</div>
       <div id="list">${this.tiles()}</div>
-      <div class="acts"><button class="btn go" data-act="new-thing">＋ ${this.t("addThing")}</button><button class="btn" data-act="receipt">🧾 ${this.t("receipt")}</button><button class="btn" data-act="devices">${this.t("fromHa")}</button></div>`;
+      <div class="acts"><button class="btn go" data-act="new-thing">＋ ${this.t("addThing")}</button><button class="btn" data-act="receipt">🧾 ${this.t("receipt")}</button><button class="btn" data-act="devices">${this.t("fromHa")}</button>${this.data.things.length ? `<button class="btn" data-act="labels">🏷️ ${this.t("printAll")}</button>` : ""}</div>`;
   }
 
   tiles() {
@@ -360,6 +373,7 @@ class FixMatePanel extends Base {
       const text = [t.name, t.brand, t.model, t.serial, t.shop, t.note, this.area(t.area), KINDS[t.kind][1 + this.lang]].join(" ").toLowerCase();
       return words.every((w) => text.includes(w));
     });
+    this.shown = rows.map((t) => t.id);
     if (!rows.length) return `<p class="sub">${this.t("nothing")}</p>`;
     const rooms = new Map();
     for (const t of rows) {
@@ -389,6 +403,11 @@ class FixMatePanel extends Base {
       this.draw();
     } else if (act === "settings") this.settings();
     else if (act === "look") openLook(this._hass, "fixmate", { accent: "#2f7d6d" });
+    else if (act === "hub") openHub(this._hass);
+    else if (act === "ask") this.askForm(id);
+    else if (act === "label") this.label(id);
+    else if (act === "labels") this.print(this.data.things.filter((x) => this.shown.includes(x.id)));
+    else if (act === "print") this.print([this.thing(id)]);
     else if (act === "new-thing") this.thingForm({});
     else if (act === "edit-thing") this.thingForm(this.thing(id));
     else if (act === "thing") this.sheet(id);
@@ -430,6 +449,7 @@ class FixMatePanel extends Base {
     const past = tasks.flatMap((t) => t.history.map((h) => ({ ...h, name: t.name }))).sort((a, b) => b.day.localeCompare(a.day));
     this.open(`${this.head(`${KINDS[thing.kind][0]} ${esc(thing.name)}`)}
       <div class="facts">${facts.map((f) => `<div>${esc(f)}</div>`).join("")}</div>${this.cover(thing)}
+      <div class="acts">${this.data.settings.ai ? `<button class="btn" data-act="ask" data-id="${esc(id)}">💬 ${this.t("askManual")}</button>` : ""}<button class="btn" data-act="label" data-id="${esc(id)}">🏷️ ${this.t("label")}</button></div>
       <h3>${this.t("tasks")}</h3>${tasks.map((t) => this.taskRow(t)).join("")}
       <div class="acts"><button class="btn" data-act="new-task" data-id="${esc(id)}">＋ ${this.t("addTask")}</button></div>
       <h3>${this.t("files")}</h3>${thing.files.map((f) => `<div class="row"><button class="link t" data-act="file" data-id="${esc(f.id)}">${f.type === "application/pdf" ? "📄" : "🖼️"} ${esc(f.name)}</button>${this.data.settings.ai ? `<button class="btn" data-act="read" data-id="${esc(f.id)}" data-thing="${esc(id)}">✨ ${this.t("readFile")}</button>` : ""}<button class="btn" data-act="download" data-id="${esc(f.id)}" aria-label="${this.t("download")}: ${esc(f.name)}">⬇️ ${this.t("download")}</button><button class="btn bad" data-act="remove_file" data-id="${esc(f.id)}" data-thing="${esc(id)}">${this.t("remove")}</button></div>`).join("")}
@@ -440,6 +460,57 @@ class FixMatePanel extends Base {
     this.dialog.scrollTop = top;
     this.dialog.querySelector("input[type=file]").addEventListener("change", (e) => this.send(id, e.target.files[0]));
     return undefined;
+  }
+
+  // --- mærke på tingen ---
+
+  /** Teksten i mærket. Linket åbner Home Assistants app, også når man er ude. */
+  tagUrl(id) {
+    return `https://www.home-assistant.io/tag/fixmate-${id}`;
+  }
+
+  label(id) {
+    const thing = this.thing(id);
+    if (!thing) return;
+    const tags = Object.values(this._hass.states).filter((s) => s.entity_id.startsWith("tag.") && s.attributes.tag_id && !String(s.attributes.tag_id).startsWith("fixmate-")).map((s) => [s.attributes.tag_id, s.attributes.friendly_name || s.entity_id]);
+    if (thing.tag && !tags.some(([x]) => x === thing.tag)) tags.push([thing.tag, thing.tag]);
+    this.open(`${this.head(`🏷️ ${esc(thing.name)}`)}<p>${this.t("labelHint")}</p>
+      <div style="max-width:220px;margin:0 auto">${qrSvg(this.tagUrl(id), this.t("label"))}</div>
+      <div class="acts" style="justify-content:center"><button class="btn go" data-act="print" data-id="${esc(id)}">🖨️ ${this.t("print")}</button></div>
+      <h3>NFC</h3><p>${this.t("nfcHint")}</p><p style="overflow-wrap:anywhere"><code>${esc(this.tagUrl(id))}</code></p>
+      ${tags.length ? `<label>${this.t("nfcOwn")}<select name="tag">${this.options([["", say(this.lang, "none")], ...tags], thing.tag)}</select></label>` : ""}<p class="err" role="alert"></p>`);
+    const pick = this.dialog.querySelector("select");
+    if (pick) pick.addEventListener("change", () => this.do("tag", { id, tag: pick.value }));
+  }
+
+  /** Mærkerne på et ark, klar til at printe og klippe ud. */
+  print(things) {
+    if (!things.length) return;
+    const page = window.open("", "_blank");
+    if (!page) {
+      this.toast(say(this.lang, "noPrint"));
+      return;
+    }
+    page.document.write(`<!doctype html><meta charset="utf-8"><title>FixMate</title><style>body{font:14px system-ui;margin:10mm;display:flex;flex-wrap:wrap;gap:4mm}div{width:36mm;padding:2mm;border:1px dashed #999;text-align:center;break-inside:avoid}svg{width:32mm;height:32mm;display:block;margin:auto}b{display:block;overflow-wrap:anywhere}</style>${things.map((t) => `<div>${qrSvg(this.tagUrl(t.id))}<b>${esc(t.name)}</b></div>`).join("")}`);
+    page.document.close();
+    setTimeout(() => page.print(), 300);
+  }
+
+  // --- spørg manualen ---
+
+  askForm(id) {
+    const thing = this.thing(id);
+    if (!thing) return;
+    this.open(`${this.head(`💬 ${esc(thing.name)}`)}<form><label>${this.t("question")}<input name="question" maxlength="300" required placeholder="${this.t("questionFor")}"></label>
+      <small>${this.t("askHint")}</small><p class="answer" role="status" style="white-space:pre-line;overflow-wrap:anywhere"></p><p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("askNow")}</button><button class="btn" type="button" data-act="thing" data-id="${esc(id)}">${this.t("back")}</button></div></form>`);
+    const place = this.dialog.querySelector(".answer");
+    this.dialog.querySelector("input").focus();
+    this.onSave = async (data) => {
+      place.textContent = say(this.lang, "thinking");
+      const found = await this.do("ask", { id, question: data.get("question") });
+      if (!place.isConnected) return;
+      place.textContent = found ? `${found.text}${found.files.length ? `\n\n📄 ${found.files.join(", ")}` : ""}` : "";
+    };
   }
 
   /** Hvad opgaven venter på: en føler, eller hvor langt tælleren er. */
@@ -541,6 +612,15 @@ class FixMatePanel extends Base {
       if (!box.isConnected || !this.dialog.open) this.do("drop", { id: file });
       else this.receiptForm(file, found, thing, found ? "" : box.querySelector(".err").textContent);
     });
+  }
+
+  /** En kvittering, der allerede er taget et billede af i scanneren. */
+  async readReceipt(file) {
+    this.open(`${this.head(`🧾 ${this.t("receipt")}`)}<p>${this.t("reading")}</p><p class="err" role="status"></p>`);
+    const box = this.dialog.querySelector(".box");
+    const found = this.data.settings.ai ? await this.do("read", { id: file }) : null;
+    if (!box.isConnected || !this.dialog.open) this.do("drop", { id: file });
+    else this.receiptForm(file, found, "", found ? "" : box.querySelector(".err").textContent);
   }
 
   /** En vare på kvitteringen: hvilken ting er det, og hvad står der om den? */
@@ -878,6 +958,7 @@ class FixMatePanel extends Base {
       <label>${this.t("list")}<select name="list">${this.options([["", say(this.lang, this.data.mates.menumate ? "menuList" : "noList")], ...lists], s.list)}</select></label>
       <label class="check"><input type="checkbox" name="auto_shop" ${s.auto_shop ? "checked" : ""}>${this.t("autoShop")}</label>
       <label>${this.t("ai")}<select name="ai">${this.options([["", say(this.lang, "noAi")], ...ais], s.ai)}</select></label><small>${this.t("aiHint")}</small>
+      <label class="check"><input type="checkbox" name="voice" ${s.voice ? "checked" : ""}>🎙️ ${this.t("voice")}</label><small>${this.t("voiceHint")}</small>
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="test">${this.t("test")}</button></div></form>
       ${this._hass.user && this._hass.user.is_admin ? `<h3>${this.t("backup")}</h3><button class="btn" data-act="backup">💾 ${this.t("backupOpen")}</button>` : ""}`);
     this.onSave = async (data) => {
@@ -886,7 +967,7 @@ class FixMatePanel extends Base {
   }
 
   saveSettings(data) {
-    return this.do("settings", { settings: { phones: data.getAll("phone"), hour: data.get("hour"), list: data.get("list"), auto_shop: data.has("auto_shop"), ai: data.get("ai") } });
+    return this.do("settings", { settings: { phones: data.getAll("phone"), hour: data.get("hour"), list: data.get("list"), auto_shop: data.has("auto_shop"), voice: data.has("voice"), ai: data.get("ai") } });
   }
 
   /** Testen gemmer først, så den går til de telefoner, der er sat hak ved. */

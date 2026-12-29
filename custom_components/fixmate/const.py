@@ -8,5 +8,6 @@ STORAGE_VERSION = 1
 FILES = "fixmate"  # mappen i /config med kvitteringer og manualer
 SIGNAL = f"{DOMAIN}_changed"
 EVENT_DONE = f"{DOMAIN}_task_done"
+TAG = "fixmate-"  # starten på det, der står i et mærke
 DONE = "FIXMATE_DONE:"
 LATER = "FIXMATE_LATER:"
