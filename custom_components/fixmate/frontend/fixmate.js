@@ -475,7 +475,11 @@ class FixMatePanel extends Base {
       <p class="err" role="alert"></p>
       <div class="acts"><button class="btn" data-act="edit-thing" data-id="${esc(id)}">${this.t("editThing")}</button>${thing.device && (this._hass.devices || {})[thing.device] && this._hass.user && this._hass.user.is_admin ? `<button class="btn" data-act="open-device" data-id="${esc(thing.device)}">${this.t("openDevice")}</button>` : ""}<button class="btn bad" data-act="remove_thing" data-id="${esc(id)}">${this.t("remove")}</button></div>`, () => this.sheet(id));
     this.dialog.scrollTop = top;
-    this.dialog.querySelector("input[type=file]").addEventListener("change", (e) => this.send(id, e.target.files[0]));
+    this.dialog.querySelector("input[type=file]").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      e.target.value = ""; // samme fil kan vælges igen, hvis det gik galt
+      if (file) this.send(id, file);
+    });
     return undefined;
   }
 
