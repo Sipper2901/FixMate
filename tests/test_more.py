@@ -1,0 +1,151 @@
+"""Mærker på tingene, spørg manualen, garantien, kom i gang, scanneren og stemmen."""
+
+from datetime import date
+from unittest.mock import patch
+
+import pytest
+from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
+from test_integration import PNG, ask, entry  # noqa: F401
+
+from custom_components.fixmate.book import Book
+
+TODAY = date(2026, 12, 28)
+PDF = b"%PDF-1.7 manual"
+
+
+def test_garantien_betalte() -> None:
+    book = Book()
+    key = book.save_task({"name": "Reparér", "next": "2026-12-28"}, TODAY)
+    book.done(key, TODAY, saved="1.200,5".replace(".", ""))
+    assert book.saved("2026-12") == book.saved("2026") == 1200.5 and not book.saved("2026-11")
+    again = Book.restore(book.dump(), "DK", TODAY)
+    assert again.saved("2026") == 1200.5
+    old = book.dump()  # fra før feltet fandtes
+    del old["tasks"][key]["history"][0]["saved"]
+    assert Book.restore(old, "DK", TODAY).saved("2026") == 0
+
+
+def test_stemmen_finder_opgaven() -> None:
+    book = Book()
+    hood = book.save_thing({"name": "Emhætte"})
+    fan = book.save_thing({"name": "Ventilation"})
+    one = book.save_task({"name": "Skift filter", "thing": hood, "next": "2026-12-01"}, TODAY)
+    two = book.save_task({"name": "Skift filtre", "thing": fan, "next": "2027-05-01"}, TODAY)
+    assert book.hear("filteret", TODAY) == [one]  # den, der venter, er den, man mener
+    assert book.hear("filteret i ventilationen", TODAY) == []
+    assert book.hear("ventilation", TODAY) == [two]
+    assert book.hear("i", TODAY) == []
+
+
+async def phone(hass, os_name):
+    row = MockConfigEntry(domain="mobile_app", data={"device_name": "Min", "os_name": os_name})
+    row.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=row.entry_id, identifiers={("mobile_app", "x")}
+    )
+    return device.id
+
+
+@pytest.mark.parametrize("system", ["Android", "iOS"])
+async def test_maerket(hass, entry, system) -> None:  # noqa: F811
+    mate = entry.runtime_data
+    sent = async_mock_service(hass, "notify", "mobile_app_min")
+    device = await phone(hass, system)
+    key = mate.book.save_thing({"name": "Emhætte"})
+    task = mate.book.save_task(
+        {"name": "Filter", "thing": key, "next": mate.today.isoformat()}, mate.today
+    )
+
+    async def scan(tag):
+        hass.bus.async_fire("tag_scanned", {"tag_id": tag, "device_id": device})
+        await hass.async_block_till_done()
+
+    await scan("en-anden")
+    await scan("fixmate-findesikke")
+    assert not sent
+    await scan(f"fixmate-{key}")
+    url = f"/fixmate?thing={key}"
+    if system == "Android":
+        assert sent[0].data["message"] == "command_webview"
+        assert sent[0].data["data"]["command"] == url
+    else:
+        assert "Filter" in sent[0].data["message"] and sent[0].data["data"]["url"] == url
+        assert sent[0].data["data"]["actions"][1]["action"].endswith(task)
+    mate.book.save_thing({**mate.book.things[key], "id": key, "tag": "en-anden"})
+    await scan("en-anden")
+    assert len(sent) == 2
+
+
+async def test_spoerg_manualen(hass, entry, hass_ws_client, tmp_path) -> None:  # noqa: F811
+    mate, client = entry.runtime_data, await hass_ws_client(hass)
+    hass.config.media_dirs = {"local": str(tmp_path)}
+    hass.config.language = "da"
+    key = mate.book.save_thing({"name": "Opvasker", "brand": "Bosch", "model": "X1"})
+    await mate.add_file(key, "Kvittering.png", PNG, "image/png")
+    await mate.add_file(key, "Recorder.pdf", PDF, "application/pdf")
+    question = {"id": key, "question": "Hvad betyder E24?"}
+    assert (await ask(client, "ask", question))["error"]["code"] == "no_ai"
+    hass.config.components.add("ai_task")
+    mate.book.set_settings({"ai": "ai_task.x"})
+    asked = {}
+
+    async def generate(_hass, **data):
+        asked.update(data)
+        # Kun manualen er lagt frem, og kvitteringen er ikke
+        assert [p.read_bytes() for p in tmp_path.iterdir()] == [PDF]
+        return type("R", (), {"data": "<think>hm</think>Tøm filteret."})()
+
+    with patch("homeassistant.components.ai_task.async_generate_data", generate):
+        found = (await ask(client, "ask", question))["result"]
+        assert (await ask(client, "ask", {"id": key, "question": " "}))["error"]["code"]
+    assert found == {"text": "Tøm filteret.", "files": ["Recorder.pdf"]}
+    assert "Bosch X1" in asked["instructions"] and "Danish" in asked["instructions"]
+    assert not list(tmp_path.iterdir())
+
+
+async def test_kom_i_gang_og_scanneren(hass, entry) -> None:  # noqa: F811
+    mate = entry.runtime_data
+    row = MockConfigEntry(domain="miele")
+    row.add_to_hass(hass)
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=row.entry_id, identifiers={("m", "1")}, name="Vaskemaskine", model="W1"
+    )
+    (machine,) = mate.setup()
+    await mate.use_setup([machine["id"]])
+    (thing,) = mate.book.things.values()
+    assert mate.insurance()[0]["name"] == "Vaskemaskine"
+    assert thing["kind"] == "washer" and thing["model"] == "W1" and not mate.setup()
+    found = await mate.mate_receipt(PNG, "png")
+    file_id = found["url"].removeprefix("/fixmate?receipt=")
+    assert file_id in mate.book.loose and (mate.folder / file_id).is_file()
+    assert await mate.mate_receipt(b"nej", "png") is None
+
+
+async def test_stemmen(hass, entry) -> None:  # noqa: F811
+    mate = entry.runtime_data
+    hass.config.language = "da"
+    key = mate.book.save_thing({"name": "Vaskemaskine", "bought": mate.today.isoformat()})
+    raw = {"name": "Rens filter", "thing": key, "next": mate.today.isoformat()}
+    mate.book.save_task(raw, mate.today)
+    assert "Rens filter" in await mate.spoken("due", {})
+    assert "er lavet" in await mate.spoken("did", {"task": "filteret"})
+    assert "intet" in await mate.spoken("due", {})
+    assert "reklamere" in await mate.spoken("cover", {"thing": "vaskemaskinen"})
+    assert "ikke finde" in await mate.spoken("cover", {"thing": "bilen"})
+
+
+async def test_saetningerne_kan_hoeres(hass, entry) -> None:  # noqa: F811
+    """Assist skal kunne læse alle sætningerne, og en sætning skal give et svar."""
+    mate = entry.runtime_data
+    assert await async_setup_component(hass, "conversation", {})
+    await hass.async_block_till_done()
+    mate.speak.stop()
+    mate.speak.listen()
+    await hass.async_block_till_done()
+    data = {"text": "is the washer still under warranty", "language": "en"}
+    answer = await hass.services.async_call(
+        "conversation", "process", data, blocking=True, return_response=True
+    )
+    assert "can't find that thing" in answer["response"]["speech"]["plain"]["speech"]

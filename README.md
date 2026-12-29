@@ -13,6 +13,10 @@
 - 🧰 **Alt i hjemmet ét sted.** Tilføj selv, eller sæt hak ved de enheder, Home Assistant allerede kender, og tilføj dem på én gang.
 - 💡 **Forslag til opgaver** til 21 slags ting, fx emhætte, røgalarm, vaskemaskine, varmepumpe, bil og 3D-printer.
 - 🔔 **Besked på telefonen**, når en opgave skal laves, og igen efter en uge. Tryk *Lavet* eller *Om en uge* i beskeden.
+- 🏷️ **Mærke på tingen.** Print en QR-kode, eller brug et NFC-mærke. Scan det, så kommer tingen frem med manual og opgaver. På iPhone kommer den som en besked, du trykker på.
+- 💬 **Spørg manualen.** Skriv *Hvad betyder E24?*, så svarer din AI ud fra den manual, du har lagt ind. Kvitteringer sendes ikke med. Svaret kan være forkert.
+- 🛡️ **Sparet på garantien.** Skriv, hvad en gratis reparation ellers havde kostet, så tælles det med.
+- 🎙️ **Tal til Assist:** *Filteret er skiftet*, *Hvad trænger til at blive vedligeholdt?* eller *Er der garanti på vaskemaskinen?*
 - 📟 **Følere kan sige til.** Få en opgave, når fx filteret er under 10 %.
 - 🧾 **Kvitteringer.** Tag et billede eller vælg en PDF, og sæt den på en eller flere ting. Købsdato og butik kommer med, og du kan altid hente den ned igen.
 - ⚖️ **Reklamation og garanti hver for sig.** Du ser tydeligt, hvornår de udløber, og får besked 30 dage før.
@@ -41,6 +45,17 @@
 Garantien står som ukendt, medmindre butikken har en fast garanti på varen, fx 5 år på el-værktøj fra Bauhaus eller 3 år på Parkside fra Lidl.
 
 **Det er et skøn og ikke juridisk rådgivning.** Det, der står på kvitteringen og hos butikken, gælder. Handler du på en udenlandsk netbutik, der sælger til danskere, gælder de danske regler som regel. Vælg så Danmark under *Købt i*. Læs mere hos [Forbrugerrådet Tænk](https://taenk.dk) og [Forbruger Europa](https://www.forbrugereuropa.dk).
+
+## ✨ Alle Mate-apps under ét
+
+Tryk på ✨ øverst. Menuen er den samme i alle syv apps og viser kun det, dine apps kan bruge.
+
+- ☀️ **I dag.** Det vigtigste fra alle apps ét sted. Om aftenen viser den også, hvad der er åbent eller tændt, før I går i seng.
+- 📷 **Scan hvad som helst.** Tag et billede af en kvittering, en flaske, en rulle filament, en pakkebesked eller et typeskilt, så åbner den rigtige app med felterne udfyldt. Det kræver en AI, der kan se billeder. Billedet sendes kun til den, du har valgt i Home Assistant.
+- 🎉 **Gæster** og 🧳 **Vi rejser.** Ét tryk gør alle apps klar til gæsterne eller sætter hjemmet på pause, til I er hjemme igen.
+- 💰 **Sparet.** Hvad apps'ene har sparet dig for denne måned og i år. Skøn er markeret.
+- 🔔 **Beskeder.** Ro om natten, vent til jeg er hjemme, og flere beskeder samlet til én. Røg, vand, ure og andet, der haster, kommer altid igennem.
+- 🚀 **Kom i gang.** Se, hvad appen selv har fundet i dit Home Assistant, og sæt det op med ét tryk.
 
 ## Sammen med de andre Mate-apps
 

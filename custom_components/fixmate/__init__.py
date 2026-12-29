@@ -27,7 +27,7 @@ from homeassistant.helpers.http import KEY_HASS
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
-from . import backup, scan
+from . import backup, hub, scan
 from .book import FILE_ID, BookError
 from .const import DOMAIN, PANEL_URL, SIGNAL, STATIC_URL
 from .coordinator import MAX_FILE, FixMate, FixMateEntry, file_type
@@ -57,6 +57,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: FixMateEntry) -> bool:
     mate = entry.runtime_data = FixMate(hass, entry)
     await mate.load()
+    await hub.attach(hass, entry)
     url = hass.data[DOMAIN]["url"]
     await panel_custom.async_register_panel(
         hass,
@@ -147,7 +148,8 @@ async def _remove_task(mate: FixMate, data: dict[str, Any]) -> None:
 
 
 async def _done(mate: FixMate, data: dict[str, Any]) -> None:
-    await mate.done(data["id"], data.get("cost"), data.get("note"), data.get("day"))
+    await mate.done(data["id"], data.get("cost"), data.get("note"), data.get("day"),
+                    data.get("saved"))  # fmt: skip
 
 
 async def _undo(mate: FixMate, data: dict[str, Any]) -> None:
@@ -208,6 +210,18 @@ async def _device(mate: FixMate, data: dict[str, Any]) -> Any:
     return {"things": [{**{k: t[k] for k in keep}, "files": len(t["files"])} for t in found]}
 
 
+async def _ask(mate: FixMate, data: dict[str, Any]) -> Any:
+    return await mate.ask(str(data["id"]), str(data["question"]))
+
+
+async def _tag(mate: FixMate, data: dict[str, Any]) -> None:
+    """Brug et NFC-mærke, der allerede findes i Home Assistant."""
+    if data["id"] not in mate.book.things:
+        raise BookError("gone")
+    mate.book.save_thing({**mate.book.things[data["id"]], "id": data["id"], "tag": data["tag"]})
+    await mate.changed()
+
+
 async def _import(mate: FixMate, data: dict[str, Any]) -> None:
     if data["how"] not in ("add", "replace"):
         raise BookError("invalid")
@@ -247,6 +261,8 @@ ACTIONS: dict[str, Action] = {
     "receipt": _receipt,
     "drop": _drop,
     "device": _device,
+    "ask": _ask,
+    "tag": _tag,
     "import": _import,
     "settings": _settings,
     "test": _test,

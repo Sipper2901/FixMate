@@ -26,7 +26,8 @@ KINDS = (
     "ventilation", "heatpump", "heating", "smoke", "bathroom", "roof", "garden", "car", "bike",
     "computer", "printer3d", "tool", "tv", "light", "sensor", "phone", "furniture",
 )  # fmt: skip
-SETTINGS: dict[str, Any] = {"phones": [], "hour": 17, "list": "", "ai": "", "auto_shop": True}
+SETTINGS: dict[str, Any] = {"phones": [], "hour": 17, "list": "", "ai": "", "auto_shop": True,
+                            "voice": True}  # fmt: skip
 SHOP_AHEAD = 14  # dage før opgaven, hvor det, den skal bruge, kommer på indkøbslisten
 COUNTER = re.compile(r"^[a-z]{1,20}:[\w-]{1,60}:(runs|hours)$")  # app:maskine:hvad der tælles
 # Det på en opgave, der er kommet til siden, så en ældre servicebog stadig kan læses
@@ -92,7 +93,8 @@ def _months(value: Any) -> int | None:
 def _file(raw: Mapping[str, Any]) -> dict[str, Any]:
     if not FILE_ID.match(str(raw["id"])) or raw["type"] not in FILE_TYPES:
         raise BookError("backup")
-    return {"id": raw["id"], "name": _text(raw["name"]) or "fil", "type": raw["type"]}
+    row = {"id": raw["id"], "name": _text(raw["name"]) or "fil", "type": raw["type"]}
+    return {**row, "receipt": True} if raw.get("receipt") else row
 
 
 def _state(raw: Mapping[str, Any]) -> dict[str, Any]:
@@ -102,6 +104,7 @@ def _state(raw: Mapping[str, Any]) -> dict[str, Any]:
             "day": date.fromisoformat(h["day"]).isoformat(),
             "cost": _number(h["cost"], 10_000_000),
             "note": _text(h["note"], 300),
+            "saved": _number(h.get("saved"), 10_000_000),
             "before": {**_progress(h["before"]), "next": _day(h["before"].get("next"))},
         }
         for h in raw["history"][-MAX_HISTORY:]
@@ -143,6 +146,7 @@ class Book:
                 if thing["warranty"] == 24:
                     thing["warranty"] = None
                 thing.update(claims=None, country="", warned=[])
+            thing.setdefault("tag", "")
         self.tasks = {k: {**LATER_FIELDS, **t} for k, t in self.tasks.items()}
 
     def dump(self) -> dict[str, Any]:
@@ -180,6 +184,8 @@ class Book:
             "note": str(raw.get("note") or "").strip()[:1000],
             "device": _text(raw.get("device", old.get("device", "")), 100),
             "files": old.get("files", []),
+            # Et NFC-mærke, der allerede findes i Home Assistant. FixMates egne skal ikke skrives
+            "tag": _text(raw.get("tag", old.get("tag", "")), 200),
         }
         # En ny dato giver en ny besked
         before = self._ends(old) if old else {}
@@ -281,7 +287,7 @@ class Book:
                     raise BookError("gone")
                 keys.append(self.save_thing({**self.things[key], **given, "id": key}))
             keys = list(dict.fromkeys(keys))
-            row = {k: file[k] for k in ("id", "name", "type")}
+            row = {k: file[k] for k in ("id", "name", "type")} | {"receipt": True}
             for key in keys:
                 if all(f["id"] != row["id"] for f in self.things[key]["files"]):
                     self.check_file(key)
@@ -429,7 +435,13 @@ class Book:
         del self.tasks[key]
 
     def done(
-        self, key: str, today: date, cost: Any = None, note: Any = "", day: Any = None
+        self,
+        key: str,
+        today: date,
+        cost: Any = None,
+        note: Any = "",
+        day: Any = None,
+        saved: Any = None,
     ) -> None:
         """Opgaven er lavet. Næste gang regnes fra den dag, den blev lavet."""
         task = self._task(key)
@@ -438,10 +450,11 @@ class Book:
         on = date.fromisoformat(_day(day) or today.isoformat())
         if on > today:
             raise BookError("date")
-        price = _number(cost, 10_000_000)
+        price, free = _number(cost, 10_000_000), _number(saved, 10_000_000)
         fields = ("next", "since", "muted", "told", "kept", "from", "used", "shopped")
         before = {k: task[k] for k in fields}
         row = {"day": on.isoformat(), "cost": price, "note": _text(note, 300), "before": before}
+        row["saved"] = free  # det, det havde kostet uden garantien
         task["history"] = [*task["history"], row][-MAX_HISTORY:]
         if task["every"]:
             task["next"] = add(on, task["every"], task["unit"]).isoformat()
@@ -598,12 +611,36 @@ class Book:
             new["ai"] = _text(raw["ai"], 255)
         if "auto_shop" in raw:
             new["auto_shop"] = raw["auto_shop"] is True
+        if "voice" in raw:
+            new["voice"] = raw["voice"] is True
         self.settings = new
 
     def spent(self, year: int) -> float:
         """Det, service og reparationer har kostet i år."""
         rows: Iterable[dict[str, Any]] = (h for t in self.tasks.values() for h in t["history"])
         return round(sum(h["cost"] or 0 for h in rows if h["day"].startswith(f"{year}-")), 2)
+
+    def saved(self, start: str) -> float:
+        """Det, garantien har betalt i en måned eller et år: "2026-12" eller "2026"."""
+        rows = (h for t in self.tasks.values() for h in t["history"])
+        found = (h.get("saved") or 0 for h in rows if h["day"].startswith(f"{start}-"))
+        return round(sum(found), 2)
+
+    def by_tag(self, tag: str) -> str:
+        """Tingen, mærket sidder på."""
+        return next((k for k, t in self.things.items() if tag and t["tag"] == tag), "")
+
+    def hear(self, text: str, today: date) -> list[str]:
+        """Opgaver, der passer til det, der bliver sagt: "filteret" er også "Skift filter"."""
+        words = [w[:5] for w in _text(text).casefold().split() if len(w) > 3]
+        if not words:
+            return []
+        rows = [
+            k for k, t in self.tasks.items()
+            if not t["closed"] and all(w in self.title(k).casefold() for w in words)
+        ]  # fmt: skip
+        now = self.waiting(today)
+        return [k for k in now if k in rows] or rows
 
     def public(self, today: date) -> dict[str, Any]:
         """Til skærmen, med alt det regnet ud, som den skal vise."""
