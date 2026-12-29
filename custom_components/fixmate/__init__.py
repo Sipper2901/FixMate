@@ -27,8 +27,8 @@ from homeassistant.helpers.http import KEY_HASS
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
-from . import backup, hub, scan
-from .book import FILE_ID, BookError
+from . import backup, hub, mates, scan
+from .book import FILE_ID, BookError, part_text
 from .const import DOMAIN, PANEL_URL, SIGNAL, STATIC_URL
 from .coordinator import MAX_FILE, FixMate, FixMateEntry, file_type
 from .cover import estimate
@@ -106,7 +106,7 @@ def ws_subscribe(
         if mate := _mate(hass):
             connection.send_message(websocket_api.event_message(msg["id"], mate.public()))
 
-    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL, send)
+    mates.watch(connection, msg["id"], async_dispatcher_connect(hass, SIGNAL, send))
     connection.send_result(msg["id"])
     send()
 
@@ -133,7 +133,7 @@ async def _thing(mate: FixMate, data: dict[str, Any]) -> Any:
 async def _remove_thing(mate: FixMate, data: dict[str, Any]) -> None:
     files = mate.book.remove_thing(data["id"])
     await mate.changed()
-    await mate.drop_files(files)
+    await mate.hide_files(files)
 
 
 async def _task(mate: FixMate, data: dict[str, Any]) -> Any:
@@ -165,7 +165,7 @@ async def _remove_file(mate: FixMate, data: dict[str, Any]) -> None:
     last = mate.book.remove_file(data["id"], data["thing"])
     await mate.changed()
     if last:
-        await mate.drop_files([data["id"]])
+        await mate.hide_files([data["id"]])
 
 
 async def _things(mate: FixMate, data: dict[str, Any]) -> Any:
@@ -237,11 +237,29 @@ async def _test(mate: FixMate, data: dict[str, Any]) -> Any:
     return {"sent": await mate.test()}
 
 
+async def _part(mate: FixMate, data: dict[str, Any]) -> Any:
+    key = mate.book.save_part(data["thing"], data["part"])
+    await mate.changed()
+    return {"id": key}
+
+
+async def _remove_part(mate: FixMate, data: dict[str, Any]) -> None:
+    mate.book.remove_part(data["thing"], data["id"])
+    await mate.changed()
+
+
+async def _shop_part(mate: FixMate, data: dict[str, Any]) -> None:
+    part = mate.book.part(data["thing"], data["id"])
+    if not mate.can_shop:
+        raise BookError("list")
+    await mate.shop(part_text(part))
+
+
 async def _shop(mate: FixMate, data: dict[str, Any]) -> None:
     task = mate.book.tasks.get(data["id"])
     if task is None or not task["needs"] or not mate.can_shop:
         raise BookError("list")
-    await mate.shop(task["needs"])
+    await mate.shop(mate.book.wants(data["id"]))
     task["shopped"] = True
     await mate.changed()
 
@@ -267,6 +285,9 @@ ACTIONS: dict[str, Action] = {
     "settings": _settings,
     "test": _test,
     "shop": _shop,
+    "part": _part,
+    "remove_part": _remove_part,
+    "shop_part": _shop_part,
 }
 
 
@@ -288,7 +309,9 @@ async def ws_do(
         connection.send_error(msg["id"], "admin", "Only administrators can do this")
         return
     try:
-        result = await ACTIONS[msg["action"]](mate, msg["data"])
+        work = ACTIONS[msg["action"]](mate, msg["data"])
+        gone = msg["action"].startswith("remove_")
+        result = await (mate.regrets.run(work) if gone else work)
     except BookError as err:
         connection.send_error(msg["id"], str(err), str(err))
     except (KeyError, TypeError, ValueError, AttributeError):

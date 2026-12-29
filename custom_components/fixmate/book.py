@@ -20,6 +20,8 @@ FILE_ID = re.compile(r"^[0-9a-f]{32}$")
 FILE_TYPES = ("image/jpeg", "image/png", "image/webp", "application/pdf")
 REMIND_EVERY = 7  # dage mellem beskeder om den samme opgave
 WARRANTY_NOTICE = 30  # dage før garantien udløber
+RETURN_NOTICE = 3  # dage før den sidste dag, den kan sendes retur
+MAX_PARTS = 30  # reservedele på en ting
 UNITS = ("days", "weeks", "months", "years")
 KINDS = (
     "other", "washer", "dryer", "dishwasher", "fridge", "oven", "hood", "coffee", "vacuum",
@@ -97,6 +99,18 @@ def _file(raw: Mapping[str, Any]) -> dict[str, Any]:
     return {**row, "receipt": True} if raw.get("receipt") else row
 
 
+def _part(raw: Mapping[str, Any]) -> dict[str, str]:
+    """En reservedel: det, der skal købes, varenummeret og et link."""
+    url = str(raw.get("url") or "").strip()[:500]
+    if url and (not re.match(r"https?://[^\s/]", url, re.IGNORECASE) or re.search(r"\s", url)):
+        raise BookError("url")
+    key = str(raw.get("id") or "") or new_id()
+    if not THING_ID.match(key):
+        raise BookError("backup")
+    name, number = _text(raw.get("name"), need=True), _text(raw.get("number"))
+    return {"id": key, "name": name, "number": number, "url": url}
+
+
 def _state(raw: Mapping[str, Any]) -> dict[str, Any]:
     """Det på en opgave, man ikke selv skriver: historik, og hvor langt den er."""
     history = [
@@ -131,6 +145,10 @@ def _progress(raw: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def part_text(part: Mapping[str, str]) -> str:
+    return f"{part['name']} ({part['number']})" if part["number"] else part["name"]
+
+
 class Book:
     """Al data som almindelige ordbøger, så den kan gemmes direkte."""
 
@@ -146,7 +164,8 @@ class Book:
                 if thing["warranty"] == 24:
                     thing["warranty"] = None
                 thing.update(claims=None, country="", warned=[])
-            thing.setdefault("tag", "")
+            for name, empty in {"tag": "", "back": None, "back_told": False, "parts": []}.items():
+                thing.setdefault(name, deepcopy(empty))
         self.tasks = {k: {**LATER_FIELDS, **t} for k, t in self.tasks.items()}
 
     def dump(self) -> dict[str, Any]:
@@ -186,11 +205,14 @@ class Book:
             "files": old.get("files", []),
             # Et NFC-mærke, der allerede findes i Home Assistant. FixMates egne skal ikke skrives
             "tag": _text(raw.get("tag", old.get("tag", "")), 200),
+            "back": _day(raw.get("back", old.get("back"))),  # sidste dag, den kan sendes retur
+            "parts": old.get("parts", []),
         }
         # En ny dato giver en ny besked
         before = self._ends(old) if old else {}
         now = self._ends(row)
         row["warned"] = [w for w in old.get("warned", []) if now[w] == before.get(w)]
+        row["back_told"] = bool(old.get("back_told")) and row["back"] == old.get("back")
         key = key or new_id()
         self.things[key] = row
         return key
@@ -213,6 +235,39 @@ class Book:
             raise BookError("gone")
         self.tasks = {k: t for k, t in self.tasks.items() if t["thing"] != key}
         return [f["id"] for f in thing["files"] if self.file(f["id"]) is None]
+
+    # --- reservedele -----------------------------------------------------------------------
+
+    def save_part(self, key: str, raw: Mapping[str, Any]) -> str:
+        if key not in self.things:
+            raise BookError("gone")
+        rows, part = self.things[key]["parts"], _part(raw)
+        at = next((i for i, p in enumerate(rows) if p["id"] == part["id"]), None)
+        if at is not None:
+            rows[at] = part
+        elif raw.get("id"):
+            raise BookError("gone")
+        elif len(rows) >= MAX_PARTS:
+            raise BookError("full")
+        else:
+            rows.append(part)
+        return part["id"]
+
+    def part(self, key: str, part: Any) -> dict[str, str]:
+        rows = self.things[key]["parts"] if key in self.things else []
+        if (row := next((p for p in rows if p["id"] == part), None)) is None:
+            raise BookError("gone")
+        return row
+
+    def remove_part(self, key: str, part: Any) -> None:
+        self.things[key]["parts"].remove(self.part(key, part))
+
+    def wants(self, key: str) -> str:
+        """Det, opgaven skal bruge, med varenummer, når det er en af tingens reservedele."""
+        task = self.tasks[key]
+        parts = (self.things.get(task["thing"]) or {}).get("parts") or []
+        name = task["needs"].casefold()
+        return next((part_text(p) for p in parts if p["name"].casefold() == name), task["needs"])
 
     def add_file(self, key: str, name: str, mime: str) -> str:
         self.check_file(key)
@@ -312,6 +367,8 @@ class Book:
                 row = book.things.pop(book.save_thing({**thing, "id": ""}))
                 row["files"] = [_file(f) for f in thing["files"][:MAX_FILES]]
                 row["warned"] = [w for w in ("claims", "warranty") if w in thing["warned"]]
+                row["back_told"] = bool(thing["back_told"])
+                row["parts"] = [_part({**p, "id": p["id"]}) for p in thing["parts"][:MAX_PARTS]]
                 book.things[key] = row
             for key, task in raw.tasks.items():
                 if not THING_ID.match(key):
@@ -594,6 +651,17 @@ class Book:
                     ending.append((key, what))
         return tasks, ending
 
+    def going_back(self, today: date) -> list[str]:
+        """Ting, der snart ikke kan sendes retur mere. De huskes som sagt."""
+        found = []
+        for key, thing in self.things.items():
+            if thing["back_told"] or not thing["back"]:
+                continue
+            if 0 <= (date.fromisoformat(thing["back"]) - today).days <= RETURN_NOTICE:
+                thing["back_told"] = True
+                found.append(key)
+        return found
+
     def set_settings(self, raw: Mapping[str, Any]) -> None:
         new = dict(self.settings)
         if "phones" in raw:
@@ -646,10 +714,13 @@ class Book:
         """Til skærmen, med alt det regnet ud, som den skal vise."""
         things = []
         for key, thing in self.things.items():
-            ends = self.ends(key)
+            ends = {
+                **self.ends(key),
+                "back": date.fromisoformat(thing["back"]) if thing["back"] else None,
+            }
             things.append(
                 {
-                    **{k: v for k, v in thing.items() if k != "warned"},
+                    **{k: v for k, v in thing.items() if k not in ("warned", "back_told")},
                     "id": key,
                     "guess": self.cover(thing)["guess"],
                     "ends": {k: d.isoformat() if d else None for k, d in ends.items()},

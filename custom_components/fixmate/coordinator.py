@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 import re
 import tempfile
-from datetime import datetime, timedelta
+from contextlib import suppress
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,13 +17,17 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+    async_track_time_change,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
 from . import backup, copies, hub, mates, post, problems, scan
-from .book import COUNTER, Book, BookError
+from .book import COUNTER, Book, BookError, part_text
 from .const import (
     DOMAIN,
     DONE,
@@ -36,9 +41,11 @@ from .const import (
     TAG,
 )
 from .speak import Speak, listed
+from .undo import KEEP, Undo
 
 _LOGGER = logging.getLogger(__name__)
 MAX_FILE = backup.MAX_FILE
+GONE = ".gone"  # en slettet fil, der stadig kan fortrydes
 MAGIC = {
     b"\xff\xd8\xff": "image/jpeg",
     b"\x89PNG\r\n\x1a\n": "image/png",
@@ -59,6 +66,11 @@ SAY = {
         "Du kan reklamere over fejl på {thing} indtil {day}",
         "You can claim faults on {thing} until {day}",
     ),
+    "back": ("Skal {thing} sendes retur?", "Sending {thing} back?"),
+    "back_text": ("Det skal være senest {day}.", "The last day is {day}."),
+    "back_week": ("Sidste returdag: {thing}", "Last return day: {thing}"),
+    "warranty_week": ("Garantien på {thing} udløber", "The warranty on {thing} ends"),
+    "claims_week": ("Reklamationen på {thing} udløber", "Your right to claim on {thing} ends"),
     "guess": (" (skøn)", " (estimate)"),
     "covered": (
         "Du kan stadig reklamere indtil {day}. Find kvitteringen frem.",
@@ -134,6 +146,8 @@ class FixMate:
         self.book = Book()
         self.store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self.folder = Path(hass.config.path(FILES))
+        self.regrets = Undo(lambda: self.book, ("things", "tasks"))
+        self._hidden: dict[str, CALLBACK_TYPE] = {}  # filer, der snart bliver slettet
         self._import: tuple[Path, datetime] | None = None  # en backup, der er set, men ikke valgt
         self._watched: set[str] = set()
         self._stop_watch: CALLBACK_TYPE | None = None
@@ -145,8 +159,10 @@ class FixMate:
 
     async def load(self) -> None:
         self.book = Book(await self.store.async_load(), self.hass.config.country or "DK")
+        await self.hass.async_add_executor_job(self._sweep)
         self.watch()
         self.entry.async_on_unload(self._unwatch)
+        self.entry.async_on_unload(self._forget_hidden)
         self.entry.async_on_unload(self.forget_import)
         self.entry.async_on_unload(
             async_track_time_change(self.hass, self._hourly, minute=0, second=0)
@@ -176,6 +192,7 @@ class FixMate:
 
     async def changed(self) -> None:
         """Gem, og fortæl det til skærme og enheder."""
+        self.regrets.seal()
         self.speak.listen()
         self.watch()
         self.count()
@@ -207,6 +224,9 @@ class FixMate:
                 receipt=self.mate_receipt,
                 insurance=self.insurance,
                 backup=self.export,
+                find=self.find,
+                week=self.week,
+                undo=self.undo,
                 look_backup=self.look_backup,
                 use_backup=self.use_backup,
             )
@@ -228,6 +248,39 @@ class FixMate:
                     "devices": [thing["device"]] if thing.get("device") else [],
                 }
             )
+        return rows
+
+    def find(self) -> list[dict[str, Any]]:
+        """Alt, man kan søge i fra ✨-menuen."""
+        rows = []
+        for key, thing in self.book.things.items():
+            to = {"url": f"/{PANEL_URL}?thing={key}"}
+            about = " ".join(x for x in (thing["brand"], thing["model"]) if x)
+            words = " ".join(x for x in (thing["serial"], thing["shop"], thing["note"]) if x)
+            rows.append({"icon": "🧰", "text": thing["name"], "note": about, "words": words, **to})
+            rows += [{"icon": "🔩", "text": part_text(p), "note": thing["name"], **to}
+                     for p in thing["parts"]]  # fmt: skip
+            rows += [{"icon": "📄", "text": f["name"], "note": thing["name"], **to}
+                     for f in thing["files"]]  # fmt: skip
+        for key, task in self.book.tasks.items():
+            to = f"?thing={task['thing']}" if task["thing"] in self.book.things else ""
+            rows.append({"icon": "🔧", "text": self.book.title(key), "note": task["needs"],
+                         "words": task["note"], "url": f"/{PANEL_URL}{to}"})  # fmt: skip
+        return rows
+
+    def week(self) -> list[dict[str, Any]]:
+        """Service, garantier og returfrister de næste syv dage, til ugens overblik."""
+        last, rows = self.today + timedelta(days=7), []
+        for key in self.book.tasks:
+            if (day := self.book.due(key)) and day <= last:
+                rows.append({"icon": "🔧", "text": self.book.title(key), "day": day.isoformat()})
+        for key, thing in self.book.things.items():
+            back = date.fromisoformat(thing["back"]) if thing["back"] else None
+            for what, end in {**self.book.ends(key), "back": back}.items():
+                if end and self.today <= end <= last:
+                    icon = {"claims": "⚖️", "warranty": "🛡️"}.get(what, "↩️")
+                    text = self.say(f"{what}_week", thing=thing["name"])
+                    rows.append({"icon": icon, "text": text, "day": end.isoformat()})
         return rows
 
     def for_saved(self) -> list[dict[str, Any]]:
@@ -478,7 +531,7 @@ class FixMate:
                 task = self.book.tasks.get(key)
                 if task is None:
                     continue
-                text = task["needs"]
+                text = self.book.wants(key)
                 if text.casefold() in there or await self.shop(text, quiet=True):
                     there.add(text.casefold())
                     task["shopped"] = bought = True
@@ -572,6 +625,12 @@ class FixMate:
             if thing[what] is None:
                 text += self.say("guess")
             ends.append(("FixMate", text, f"fixmate-{what}-{key}"))
+        back = self.book.going_back(self.today)
+        for key in back:
+            thing = self.book.things[key]
+            day = f"{date.fromisoformat(thing['back']):%d.%m.%Y}"
+            text = self.say("back_text", day=day)
+            ends.append((self.say("back", thing=thing["name"]), text, f"fixmate-back-{key}"))
         if len(tasks) > SINGLE:
             names = "\n".join(f"• {self.book.title(k)}" for k in tasks[:10])
             await self._push(self.say("many", n=len(tasks)), names, "fixmate")
@@ -583,13 +642,13 @@ class FixMate:
                     {"action": LATER + key, "title": self.say("later")},
                 ]
                 title = self.say("due", title=self.book.title(key))
-                note = self.book.tasks[key]["note"] or self.book.tasks[key]["needs"] or "FixMate"
+                note = self.book.tasks[key]["note"] or self.book.wants(key) or "FixMate"
                 rows.append((title, note, f"fixmate-{key}", actions))
             for row in rows:
                 await self._push(*row)
         for row in ends:
             await self._push(*row)
-        if tasks or ending:
+        if tasks or ending or back:
             await self.changed()
 
     async def test(self) -> int:
@@ -775,6 +834,50 @@ class FixMate:
             await self.use_import(True)
         except BookError as err:
             raise copies.CopyError(str(err)) from err
+        return True
+
+    async def hide_files(self, ids: list[str]) -> None:
+        """Slet dem først, når det ikke kan fortrydes mere. Imens hedder de noget andet."""
+        if not ids:
+            return
+
+        def hide() -> None:
+            for file_id in ids:
+                with suppress(OSError):  # den er der ikke
+                    (self.folder / file_id).rename(self.folder / f"{file_id}{GONE}")
+
+        await self.hass.async_add_executor_job(hide)
+
+        async def later(_now: datetime) -> None:
+            self._hidden.pop(ids[0], None)
+            await self.drop_files([f"{i}{GONE}" for i in ids])
+
+        if old := self._hidden.pop(ids[0], None):
+            old()
+        self._hidden[ids[0]] = async_call_later(self.hass, KEEP + 60, later)
+
+    @callback
+    def _forget_hidden(self) -> None:
+        while self._hidden:
+            self._hidden.popitem()[1]()
+
+    def _sweep(self) -> None:
+        """Blev Home Assistant genstartet, før de var slettet, sker det nu."""
+        for file in self.folder.glob(f"*{GONE}"):
+            file.unlink(missing_ok=True)
+
+    async def undo(self, key: Any) -> bool:
+        """Læg det, der lige blev slettet, tilbage, og filerne med."""
+        if not self.regrets.use(key):
+            return False
+
+        def show() -> None:
+            for file_id in self.book.files():
+                with suppress(OSError):  # den var ikke slettet
+                    (self.folder / f"{file_id}{GONE}").rename(self.folder / file_id)
+
+        await self.hass.async_add_executor_job(show)
+        await self.changed()
         return True
 
     async def drop_files(self, ids: list[str]) -> None:
