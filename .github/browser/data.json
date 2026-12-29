@@ -34,5 +34,20 @@
         }
       }
     }
-  ]
+  ],
+  "after": {
+    "send": [
+      {
+        "type": "fixmate/do",
+        "action": "task",
+        "data": {
+          "task": {
+            "name": "Genstartet",
+            "next": "2026-01-10"
+          }
+        }
+      }
+    ],
+    "see": "Genstartet"
+  }
 }
