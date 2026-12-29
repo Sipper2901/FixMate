@@ -426,7 +426,7 @@ class FixMatePanel extends Base {
     else if (act === "ask") this.askForm(id);
     else if (act === "label") this.label(id);
     else if (act === "labels") this.print(this.data.things.filter((x) => this.shown.includes(x.id)));
-    else if (act === "print") this.print([this.thing(id)]);
+    else if (act === "print") this.print([this.thing(id)].filter(Boolean));
     else if (act === "new-thing") this.thingForm({});
     else if (act === "edit-thing") this.thingForm(this.thing(id));
     else if (act === "thing") this.sheet(id);

@@ -166,7 +166,7 @@ async def test_det_der_mangler_kommer_selv_paa_listen(hass, entry) -> None:
     assert bought == [("FixMate", "Kulfilter")]  # kun én gang, og kun det, der er brug for snart
 
 
-async def test_opgave_og_ting_fra_andre_apps(hass, entry) -> None:
+async def test_opgave_og_ting_fra_andre_apps(hass, entry, monkeypatch, caplog) -> None:
     mate = entry.runtime_data
     bought = (dt_util.now().date() - timedelta(days=30)).isoformat()
     thing = await mates.call(
@@ -185,6 +185,12 @@ async def test_opgave_og_ting_fra_andre_apps(hass, entry) -> None:
     assert "20" in mate.book.tasks[first["id"]]["note"]  # hvor længe man kan reklamere
     await mate.done(first["id"])
     assert (await mates.call(hass, "fixmate", "task", ask))["new"]
+    # En fuld servicebog siger nej uden et fejlspor i loggen
+    monkeypatch.setattr("custom_components.fixmate.book.MAX_TASKS", 0)
+    monkeypatch.setattr("custom_components.fixmate.book.MAX_THINGS", 0)
+    assert await mates.call(hass, "fixmate", "task", {**ask, "ref": "ny"}) is None
+    assert await mates.call(hass, "fixmate", "thing", {"name": "Ovn"}) is None
+    assert "Traceback" not in caplog.text
 
 
 async def test_afinstalleret(hass, entry) -> None:
