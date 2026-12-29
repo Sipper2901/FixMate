@@ -13,7 +13,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
@@ -343,7 +343,8 @@ class FixMate:
             if row["id"] in ("phones", "ai"):
                 self.book.set_settings({row["id"]: row["value"]})
             else:
-                self.book.save_thing(row["value"])
+                with suppress(BookError):  # servicebogen er fuld, men resten skal med
+                    self.book.save_thing(row["value"])
         await self.changed()
 
     @property
@@ -444,9 +445,12 @@ class FixMate:
         name = str(data["name"])
         if not thing and data.get("thing"):  # tingen er her ikke, så navnet skal stå på opgaven
             name = f"{data['thing']}: {name}"
-        key, new = self.book.ask_for(
-            str(data.get("ref") or ""), name[:80], note[:1000], thing, self.today
-        )
+        try:
+            key, new = self.book.ask_for(
+                str(data.get("ref") or ""), name[:80], note[:1000], thing, self.today
+            )
+        except BookError as err:  # et nej med en grund er ikke en fejl i loggen
+            raise ServiceValidationError(str(err)) from err
         if new:
             await self.changed()
         return {"id": key, "new": new, "thing": thing}
@@ -454,7 +458,10 @@ class FixMate:
     async def mate_thing(self, data: dict[str, Any], file: bytes | None = None) -> dict[str, Any]:
         """Noget købt i en anden app. Kvitteringen kommer med, når den kan læses."""
         fields = ("name", "price", "shop", "bought", "kind")
-        thing = self.book.save_thing({k: data[k] for k in fields if data.get(k) is not None})
+        try:
+            thing = self.book.save_thing({k: data[k] for k in fields if data.get(k) is not None})
+        except BookError as err:
+            raise ServiceValidationError(str(err)) from err
         await self.changed()
         if file and len(file) <= MAX_FILE and (mime := file_type(file)):
             try:
