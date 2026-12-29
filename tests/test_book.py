@@ -1,9 +1,11 @@
 """Servicebogen uden Home Assistant."""
 
+import zipfile
 from datetime import date, timedelta
 
 import pytest
 
+from custom_components.fixmate import backup
 from custom_components.fixmate.book import Book, BookError, add
 
 DAY = date(2026, 1, 31)
@@ -278,3 +280,19 @@ def test_saa_mange_maaneder_at_backuppen_ikke_kunne_laeses() -> None:
     book = Book()
     with pytest.raises(BookError, match="number"):
         book.save_task({"name": "x", "every": 601, "unit": "months"}, DAY)
+
+
+def test_en_backup_med_oedelagt_indhold(tmp_path) -> None:
+    path = tmp_path / "a.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as box:
+        box.writestr("fixmate.json", "x" * 500)
+        box.writestr("files/a", "y" * 500)
+    raw = bytearray(path.read_bytes())
+    for name in (b"fixmate.json", b"files/a"):  # det pakkede indhold ligger lige efter navnet
+        at = raw.index(name) + len(name)
+        raw[at : at + 4] = b"\xff" * 4
+    path.write_bytes(raw)
+    with pytest.raises(BookError, match="backup"):
+        backup.look(path, "DK", DAY)
+    with pytest.raises(BookError, match="backup"):
+        backup.unpack(path, tmp_path / "ud", {"a"}, lambda raw: "x")

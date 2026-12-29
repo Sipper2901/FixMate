@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import zipfile
+import zlib
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -44,7 +45,7 @@ def look(source: Path, home: str, today: date) -> tuple[Book, dict[str, Any]]:
         if int(head["version"]) > VERSION:
             raise BookError("newer")
         made = datetime.fromisoformat(head["made"]).isoformat()
-    except (zipfile.BadZipFile, KeyError, TypeError, ValueError, RuntimeError) as err:
+    except (zipfile.BadZipFile, zlib.error, KeyError, TypeError, ValueError, RuntimeError) as err:
         if isinstance(err, BookError):
             raise
         raise BookError("backup") from err
@@ -77,7 +78,7 @@ def unpack(source: Path, folder: Path, wanted: set[str], file_type: Any) -> set[
                 if len(raw) <= MAX_FILE and file_type(raw):
                     done.add(name)
                     (folder / name).write_bytes(raw)
-    except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as err:
+    except (OSError, zipfile.BadZipFile, zlib.error, RuntimeError) as err:
         for name in done:
             (folder / name).unlink(missing_ok=True)
         raise BookError("disk" if isinstance(err, OSError) else "backup") from err
