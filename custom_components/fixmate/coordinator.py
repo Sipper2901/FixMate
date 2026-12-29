@@ -240,8 +240,15 @@ class FixMate:
     def _machines(self) -> list[dict[str, str]]:
         """Maskiner i Home Assistant, der ikke er i servicebogen endnu."""
         have = {t["device"] for t in self.book.things.values() if t["device"]}
-        found = []
-        for device in dr.async_get(self.hass).devices.values():
+        found, registry = [], dr.async_get(self.hass)
+        # Via integrationerne, for registret kan ikke længere læses som en dict. En enhed kan
+        # høre til flere integrationer, men skal kun med én gang
+        devices = {
+            device.id: device
+            for entry in self.hass.config_entries.async_entries()
+            for device in dr.async_entries_for_config_entry(registry, entry.entry_id)
+        }
+        for device in devices.values():
             if device.entry_type is not None or device.disabled or device.id in have:
                 continue
             name = device.name_by_user or device.name or ""
