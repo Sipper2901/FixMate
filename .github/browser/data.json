@@ -1,0 +1,38 @@
+{
+  "fill": [
+    {
+      "type": "fixmate/do",
+      "action": "thing",
+      "data": {
+        "thing": {
+          "name": "Opvaskemaskine <b>",
+          "brand": "Bosch",
+          "bought": "2026-01-10",
+          "price": "4999"
+        }
+      }
+    },
+    {
+      "type": "fixmate/do",
+      "action": "task",
+      "data": {
+        "task": {
+          "name": "Skift filter",
+          "next": "2026-01-10",
+          "every": 6,
+          "unit": "months"
+        }
+      }
+    },
+    {
+      "type": "fixmate/do",
+      "action": "task",
+      "data": {
+        "task": {
+          "name": "Rens \"emhætte\"",
+          "next": "2035-01-10"
+        }
+      }
+    }
+  ]
+}
