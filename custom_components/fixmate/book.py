@@ -257,7 +257,7 @@ class Book:
             # Måneder. None = brug skønnet, 0 = ingen
             "claims": _months(raw.get("claims")),
             "warranty": _months(raw.get("warranty")),
-            "note": str(raw.get("note") or "").strip()[:1000],
+            "note": str(raw.get("note") or "").strip()[:1000].strip(),
             "device": _text(raw.get("device", old.get("device", "")), 100),
             "files": old.get("files", []),
             # Et NFC-mærke, der allerede findes i Home Assistant. FixMates egne skal ikke skrives
@@ -485,7 +485,7 @@ class Book:
                 row["warned"] = [w for w in ("claims", "warranty") if w in thing["warned"]]
                 row["back_told"] = bool(thing["back_told"])
                 row["past"] = {
-                    k: _number(v, 1e9) or 0
+                    k: _number(v, 1e12) or 0
                     for k, v in dict(thing["past"]).items()
                     if THING_ID.match(k)
                 }
@@ -613,7 +613,7 @@ class Book:
             "craft": craft,
             "shopped": bool(old.get("shopped")) and raw.get("needs") == old.get("needs"),
             "needs": _text(raw.get("needs"), 120),
-            "note": str(raw.get("note") or "").strip()[:1000],
+            "note": str(raw.get("note") or "").strip()[:1000].strip(),
             "closed": bool(old.get("closed")) and due == old.get("next"),
             "history": old.get("history", []),
             "pics": old.get("pics", []),

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { COUNTRIES, KINDS, TEXT, UNITS, complaint, every, guessKind, tel, when } from "../custom_components/fixmate/frontend/text.js";
+import { byRoom, csv } from "../custom_components/fixmate/frontend/insure.js";
 
 const root = new URL("../custom_components/fixmate/", import.meta.url);
 const read = (name) => fs.readFileSync(new URL(name, root), "utf8");
@@ -54,6 +55,12 @@ test("brevet til butikken", () => {
   assert.match(en.body, /^Hello\n\nI bought Ovn \(Bosch HBA\) from you\./);
   assert.match(en.body, /still under warranty and would like to hear what you suggest\./);
   assert.ok(!/undefined|null|\{/.test(da.body + en.body));
+});
+test("listen til forsikringen", () => {
+  const things = [{ name: "b", price: 0.1, area: "stue" }, { name: "a", price: 0.2, area: "stue" }, { name: "c", price: null, area: "" }];
+  assert.deepEqual(byRoom(things, (t) => t.area, "Uden rum").map(([n, rows, sum]) => [n, rows.map((x) => x.name).join(""), sum]), [["stue", "ab", 0.3], ["Uden rum", "c", 0]]);
+  assert.equal(csv([["=1+1", 12.5, 'a "b"\nc', null]], true), `\ufeff"'=1+1";12,5;"a ""b"" c";""\r\n`);
+  assert.equal(csv([[1.5, "x"]], false), '\ufeff1.5,"x"\r\n');
 });
 test("telefonnumre kan ringes op", () => {
   assert.equal(tel("+45 12-34 (56)"), "tel:+45123456");
