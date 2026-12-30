@@ -69,6 +69,7 @@ SAY = {
         "Du kan reklamere over fejl på {thing} indtil {day}",
         "You can claim faults on {thing} until {day}",
     ),
+    "receipt": ("kvittering", "receipt"),
     "back": ("Skal {thing} sendes retur?", "Sending {thing} back?"),
     "back_text": ("Det skal være senest {day}.", "The last day is {day}."),
     "back_week": ("Sidste returdag: {thing}", "Last return day: {thing}"),
@@ -418,7 +419,7 @@ class FixMate:
         """Et foto af en kvittering fra scanneren. Den bliver læst, når siden åbner."""
         if len(photo) > MAX_FILE or (mime := file_type(photo)) is None:
             return None
-        file_id = await self.add_file("", f"kvittering.{ending}", photo, mime)
+        file_id = await self.add_file("", f"{self.say('receipt')}.{ending}", photo, mime)
         return {"url": f"/{PANEL_URL}?receipt={file_id}"}
 
     # --- kom i gang ------------------------------------------------------------------------
