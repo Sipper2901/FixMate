@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from datetime import date
 from typing import Any
 
-from .fields import THING_ID, BookError, add, day, new_id, number, text
+from .fields import THING_ID, BookError, add, day, new_id, number, plain, text
 
 MAX_CARS = 20
 MAX_FUELS = 2000
@@ -15,17 +15,34 @@ MAX_PAINTS = 300
 CHECK_NOTICE = (7, 30)  # dage før synet
 FAR = 5_000_000  # så langt kan en bil højst have kørt
 TOP = 10_000_000
+TYRES = ("summer", "winter")
+SOUTH = ("AU", "NZ", "ZA", "AR", "CL")  # her er det vinter, når det er sommer hos os
 FUELS = ("petrol", "diesel", "electric", "other")
 COLOR = re.compile(r"^#[0-9a-f]{6}$")
 
 
+def tyres_due(on: str, today: date, south: bool = False) -> bool:
+    """Er det tid til de andre hjul? Vinterhjul fra 15. oktober, sommerhjul fra 1. april.
+
+    Er vinteren næsten ovre, kan det ikke betale sig at skifte til vinterhjul."""
+    month = (today.month + 5) % 12 + 1 if south else today.month
+    if on == "winter":
+        return 4 <= month <= 9
+    return on == "summer" and (month in (11, 12, 1, 2) or (month == 10 and today.day >= 15))
+
+
+def _tread(raw: Any) -> dict[str, float | None]:
+    raw = raw if isinstance(raw, Mapping) else {}
+    return {k: number(raw.get(k), 20) for k in TYRES}
+
+
 def _fuel(raw: Mapping[str, Any]) -> dict[str, Any]:
-    when, km = day(raw.get("day")), number(raw.get("km"), FAR)
+    when, km = day(raw.get("day")), number(plain(raw.get("km")), FAR)
     if when is None:
         raise BookError("date")
     if km is None:
         raise BookError("km")
-    amount, cost = number(raw.get("amount"), 10_000), number(raw.get("cost"), TOP)
+    amount, cost = number(raw.get("amount"), 10_000), number(plain(raw.get("cost")), TOP)
     return {"id": new_id(), "day": when, "km": km, "amount": amount, "cost": cost}
 
 
@@ -44,12 +61,21 @@ class Garage:
     paints: dict[str, dict[str, Any]]
     things: dict[str, dict[str, Any]]
     tasks: dict[str, dict[str, Any]]
+    home: str
 
     def load_garage(self, data: Mapping[str, Any]) -> None:
         # {id: {name, plate, fuel, thing: tingen, der har service og pris, check: næste syn,
         #       every: måneder mellem to syn, note, told: 30, 7 eller None,
+        #       tyres: hjulene på bilen nu, "" = skal ikke skiftes, store: hvor de andre ligger,
+        #       tread: {summer, winter: mm mønster}, swapped: dagen, de blev skiftet,
+        #       tyre_told: er der sagt til om det næste skifte?,
         #       fuels: [{id, day, km, amount: liter eller kWh, cost}]}}
         self.cars = data.get("cars") or {}
+        for row in self.cars.values():  # biler fra før, hjulene kom med
+            for name, value in (("tyres", ""), ("store", ""), ("swapped", None)):
+                row.setdefault(name, value)
+            row.setdefault("tread", _tread(None))
+            row.setdefault("tyre_told", False)
         # {id: {room, name, code, gloss, brand, shop, color, day, left, note}}
         self.paints = data.get("paints") or {}
 
@@ -60,6 +86,8 @@ class Garage:
         old = self.car(key) if key else {}
         if not key and len(self.cars) >= MAX_CARS:
             raise BookError("full")
+        tyres = raw["tyres"] if raw.get("tyres") in TYRES else ""
+        same = bool(old) and old["tyres"] == tyres
         check, thing = day(raw.get("check")), str(raw.get("thing") or "")
         self.cars[key := key or new_id()] = {
             "name": text(raw.get("name"), need=True),
@@ -71,6 +99,11 @@ class Garage:
             "note": text(raw.get("note"), 300),
             "told": old["told"] if old and old["check"] == check else None,
             "fuels": old.get("fuels", []),
+            "tyres": tyres,
+            "store": text(raw.get("store")),
+            "tread": _tread(raw["tread"]) if "tread" in raw else old.get("tread", _tread(None)),
+            "swapped": old["swapped"] if same else None,
+            "tyre_told": old["tyre_told"] if same else False,
         }
         return key
 
@@ -88,6 +121,33 @@ class Garage:
         row = self.car(key)
         row["check"] = add(today, row["every"], "months").isoformat()
         row["told"] = None
+
+    def swap(self, key: Any, raw: Mapping[str, Any], today: date) -> None:
+        """De andre hjul er sat på i dag. Mønsteret gælder dem, der lige er taget af."""
+        row = self.car(key)
+        if not (off := row["tyres"]):
+            raise BookError("gone")
+        store, tread = text(raw.get("store")) or row["store"], number(raw.get("tread"), 20)
+        if tread is not None:
+            row["tread"] = {**row["tread"], off: tread}
+        row["tyres"] = TYRES[off == "summer"]
+        row.update(store=store, swapped=today.isoformat(), tyre_told=False)
+
+    def south(self) -> bool:
+        return self.home in SOUTH
+
+    def tyres(self, today: date) -> list[str]:
+        """Biler, der skal have de andre hjul på nu."""
+        rows = [k for k, r in self.cars.items() if tyres_due(r["tyres"], today, self.south())]
+        return sorted(rows, key=lambda k: self.cars[k]["name"])
+
+    def tyre_news(self, today: date) -> list[str]:
+        """Skiftet bliver sagt én gang, og igen til næste sæson."""
+        due = self.tyres(today)
+        found = [k for k in due if not self.cars[k]["tyre_told"]]
+        for key, row in self.cars.items():
+            row["tyre_told"] = key in due
+        return found
 
     def add_fuel(self, key: Any, raw: Mapping[str, Any], today: date) -> str:
         """Tanket eller ladet, eller bare et kig på kilometertælleren."""
@@ -188,8 +248,9 @@ class Garage:
         cars = []
         for key, row in self.cars.items():
             left = (date.fromisoformat(row["check"]) - today).days if row["check"] else None
-            shown = {k: v for k, v in row.items() if k != "told"}
-            cars.append({**shown, "id": key, "days": left, **self.drive(key)})
+            shown = {k: v for k, v in row.items() if k not in ("told", "tyre_told")}
+            swap = tyres_due(row["tyres"], today, self.south())
+            cars.append({**shown, "id": key, "days": left, "swap": swap, **self.drive(key)})
         paints = [{**p, "id": k} for k, p in self.paints.items()]
         return {
             "cars": sorted(cars, key=lambda c: c["name"].casefold()),
@@ -210,7 +271,8 @@ class Garage:
                 raise BookError("backup")
             fuels = _in_order([{**_fuel(f), "id": f["id"]} for f in row["fuels"]])
             told = row["told"] if row["told"] in CHECK_NOTICE else None
-            self.cars[key] = {**new, "told": told, "fuels": fuels}
+            seen = {"swapped": day(row.get("swapped")), "tyre_told": bool(row.get("tyre_told"))}
+            self.cars[key] = {**new, **seen, "told": told, "fuels": fuels}
         for key, row in raw.paints.items():
             self.paints[key] = self.paints.pop(self.save_paint({**row, "id": ""}))
 

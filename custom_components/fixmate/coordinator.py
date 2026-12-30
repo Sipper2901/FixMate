@@ -41,6 +41,7 @@ from .const import (
     SIGNAL,
     STORAGE_KEY,
     STORAGE_VERSION,
+    SWAPPED,
     TAG,
 )
 from .garage import paint_text
@@ -87,6 +88,11 @@ SAY = {
     "check_text": ("Senest {day}.", "By {day}."),
     "check_late": ("Det skulle være sket {day}.", "It was due on {day}."),
     "check_did": ("Den er synet", "It's inspected"),
+    "tyres_winter": ("{name}: sæt vinterhjul på", "{name}: put the winter tyres on"),
+    "tyres_summer": ("{name}: sæt sommerhjul på", "{name}: put the summer tyres on"),
+    "tyres_text": ("De ligger her: {place}", "They are here: {place}"),
+    "tyres_none": ("Det er tid til at skifte hjul.", "It's time to change tyres."),
+    "tyres_did": ("De er skiftet", "They're changed"),
     "paint": ("Maling: {text}", "Paint: {text}"),
     "contract": ("Vil I beholde {name}?", "Do you want to keep {name}?"),
     "contract_renew": (
@@ -342,7 +348,27 @@ class FixMate:
             }
             for key in self.book.checks(self.today, 7)
         ]
+        rows += [
+            {
+                "id": f"tyres-{key}",
+                "icon": "🚗",
+                "text": self._tyres_title(key),
+                "note": self._tyres_text(key),
+                "level": "info",
+                "url": f"/{PANEL_URL}?cars=1",
+            }
+            for key in self.book.tyres(self.today)
+        ]
         return rows
+
+    def _tyres_title(self, key: str) -> str:
+        row = self.book.cars[key]
+        want = "summer" if row["tyres"] == "winter" else "winter"
+        return self.say(f"tyres_{want}", name=row["name"])
+
+    def _tyres_text(self, key: str) -> str:
+        place = self.book.cars[key]["store"]
+        return self.say("tyres_text", place=place) if place else self.say("tyres_none")
 
     def _check_text(self, row: dict[str, Any]) -> str:
         day = date.fromisoformat(row["check"])
@@ -822,6 +848,14 @@ class FixMate:
             actions = [{"action": CHECKED + key, "title": self.say("check_did")}]
             title = self.say("check", name=row["name"])
             home.append((title, self._check_text(row), f"fixmate-check-{key}", actions))
+        known = [r["tyre_told"] for r in self.book.cars.values()]
+        tyres = self.book.tyre_news(self.today)
+        season = known != [r["tyre_told"] for r in self.book.cars.values()]
+        for key in tyres:
+            on = self.book.cars[key]["tyres"]
+            actions = [{"action": f"{SWAPPED}{on}_{key}", "title": self.say("tyres_did")}]
+            title, note = self._tyres_title(key), self._tyres_text(key)
+            home.append((title, note, f"fixmate-tyres-{key}", actions))
         if len(tasks) > SINGLE:
             names = "\n".join(f"• {self.book.title(k)}" for k in tasks[:10])
             await self._push(self.say("many", n=len(tasks)), names, "fixmate")
@@ -843,7 +877,7 @@ class FixMate:
                 await self._push(*row)
         for row in (*ends, *home):
             await self._push(*row)
-        if tasks or ending or back or lent or deciding or cards or cars:
+        if tasks or ending or back or lent or deciding or cards or cars or season:
             await self.changed()
 
     async def test(self) -> int:
@@ -899,6 +933,11 @@ class FixMate:
             if (key := action.removeprefix(CHECKED)) in self.book.checks(self.today):
                 await self.checked(key)
             return
+        if action.startswith(SWAPPED):
+            on, _, key = action.removeprefix(SWAPPED).partition("_")
+            if key in self.book.tyres(self.today) and self.book.cars[key]["tyres"] == on:
+                await self.swap(key, {})
+            return
         for start, act in ((DONE, self.done), (LATER, self.later)):
             key = action.removeprefix(start)
             # Trykket kan komme fra en gammel besked, så opgaven skal stadig vente
@@ -936,6 +975,12 @@ class FixMate:
         self.book.keep(key)
         await self.changed()
         await self._clear(f"contract-{key}")
+
+    async def swap(self, key: str, raw: dict[str, Any]) -> None:
+        """De andre hjul er sat på."""
+        self.book.swap(key, raw, self.today)
+        await self.changed()
+        await self._clear(f"tyres-{key}")
 
     async def checked(self, key: str) -> None:
         """Bilen er synet, og der er en ny dag til næste gang."""

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { COUNTRIES, KINDS, TEXT, UNITS, complaint, every, guessKind, tel, when } from "../custom_components/fixmate/frontend/text.js";
-import { LIFE, firstYear, perMonth, worthAll, worthNow, yearOf } from "../custom_components/fixmate/frontend/money.js";
+import { LIFE, amount, firstYear, perMonth, repairOrNew, worthAll, worthNow, yearOf } from "../custom_components/fixmate/frontend/money.js";
 import { byRoom, csv } from "../custom_components/fixmate/frontend/insure.js";
 
 const root = new URL("../custom_components/fixmate/", import.meta.url);
@@ -73,6 +73,14 @@ test("hvad tingene er værd nu", () => {
   assert.equal(worthNow({ ...tv, price: null }, "2026-12-30"), null);
   assert.equal(worthNow({ ...tv, bought: null }, "2026-12-30"), null);
   assert.equal(worthAll([tv, { ...tv, price: null }], "2060-01-01"), 700);
+});
+test("reparere eller købe ny", () => {
+  const ask = (bought, repair, fresh = 5000) => repairOrNew("washer", bought, "2026-12-30", repair, fresh);
+  assert.ok(ask("2024-12-30", 1500).fix); // 8 år tilbage
+  assert.ok(!ask("2014-12-30", 1500).fix); // over tiden
+  assert.equal(ask("2014-12-30", 1500).left, 2);
+  assert.equal(ask(null, 0).left, 5);
+  for (const [text, n] of [["1.500", 1500], ["1,500", 1500], ["1.250,50 kr.", 1250.5], ["1,250.50", 1250.5], ["99,95", 99.95], ["", null], ["x", null], [5000, 5000], [12.5, 12.5]]) assert.equal(amount(text), n, text);
 });
 test("hvad huset koster om året", () => {
   const h = (day, cost) => ({ day, cost });

@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from datetime import date, timedelta
 from typing import Any
 
-from .fields import THING_ID, BookError, add, day, new_id, number, phone, text
+from .fields import THING_ID, BookError, add, day, new_id, number, phone, plain, text
 
 MAX_CONTRACTS = 200
 MAX_CARDS = 200
@@ -48,7 +48,7 @@ class Papers:
         same = bool(old) and old["until"] == until
         self.contracts[key := key or new_id()] = {
             "name": text(raw.get("name"), need=True),
-            "price": number(raw.get("price"), TOP),
+            "price": number(plain(raw.get("price")), TOP),
             "per": raw["per"] if raw.get("per") in PER else "month",
             "until": until,
             "notice": notice,
@@ -116,7 +116,7 @@ class Papers:
         if not key and len(self.cards) >= MAX_CARDS:
             raise BookError("full")
         old = self.cards.get(key) or {}
-        until, left = day(raw.get("until")), number(raw.get("left"), TOP)
+        until, left = day(raw.get("until")), number(plain(raw.get("left")), TOP)
         amount = old.get("amount")
         self.cards[key := key or new_id()] = {
             "name": text(raw.get("name"), need=True),
@@ -140,7 +140,7 @@ class Papers:
 
     def spend(self, key: Any, cost: Any) -> None:
         """Brugt i butikken. Uden et beløb er det hele brugt."""
-        row, paid = self.card(key), number(cost, TOP)
+        row, paid = self.card(key), number(plain(cost), TOP)
         if paid is None:
             row["left"] = 0.0
         elif row["left"] is None or paid > row["left"]:
