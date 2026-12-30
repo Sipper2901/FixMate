@@ -119,6 +119,23 @@ async def run(first: Any, house: Any, base: str) -> None:
     await page.locator("#toast:popover-open").wait_for()  # over vinduet, ikke bag det
     await shot("brev")
 
+    # Hvad huset koster, også et år tilbage
+    await page.goto(f"{base}/fixmate", timeout=90000)
+    await page.locator("[data-act=done]").first.click(timeout=60000)
+    await box.locator("[name=cost]").fill("250")
+    await box.locator(".btn.go").click()
+    await box.wait_for(state="hidden")
+    await page.goto(f"{base}/fixmate?costs=1", timeout=90000)
+    bars = box.locator(".months i")
+    await bars.first.wait_for(state="attached", timeout=60000)
+    high = await bars.evaluate_all("rows => Math.max(...rows.map((x) => x.offsetHeight))")
+    assert high > 60, high
+    await shot("koster")
+    back = box.locator("[data-act=costs]").first
+    if await back.is_enabled():
+        await back.click()
+        await box.locator("h3", has_text=str(date.today().year - 1)).wait_for()
+
     # Listen til forsikringen: som fil og på papir
     await page.goto(f"{base}/fixmate", timeout=90000)
     await page.locator("[data-act=tab][data-id=things]").click(timeout=60000)

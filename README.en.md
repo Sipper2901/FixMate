@@ -16,6 +16,8 @@
 - 🤝 **Lent out.** Write who borrowed the drill and when it is due back. You are told that day, and again after a week. You can also ask Assist: *Who has borrowed the drill?*
 - 👷 **Tradespeople.** Save the plumber and the electrician with number and email, and choose them on a task. Then you call straight from the task or from the message on your phone.
 - 📑 **Subscriptions and contracts.** Enter mobile, streaming, insurance and the gym with price, minimum term and notice period. You are told 14 days before the last day to cancel and can tap *Keep it* in the message. See also what it all costs per month.
+- 💰 **What does the home cost?** See subscriptions and service together per month and year, what costs the most, and what you have bought. Go back to earlier years.
+- 🏷️ **What is it worth now?** FixMate estimates the value from price, age and type. It is shown on each thing and in the list for insurance.
 - 🎁 **Gift cards.** Save the amount, code and expiry date. You are told 30 and 7 days before it expires, and you can subtract what you have used.
 - ✍️ **Write to the shop.** When something breaks, FixMate drafts a letter in Danish or English with purchase date, model, serial number and the fault. You edit it and send it yourself.
 - ↩️ **Returns.** Enter the last day to send a thing back, and you are told before it is too late.

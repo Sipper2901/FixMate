@@ -2,13 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { COUNTRIES, KINDS, TEXT, UNITS, complaint, every, guessKind, tel, when } from "../custom_components/fixmate/frontend/text.js";
+import { LIFE, firstYear, perMonth, worthAll, worthNow, yearOf } from "../custom_components/fixmate/frontend/money.js";
 import { byRoom, csv } from "../custom_components/fixmate/frontend/insure.js";
 
 const root = new URL("../custom_components/fixmate/", import.meta.url);
 const read = (name) => fs.readFileSync(new URL(name, root), "utf8");
 
 test("alle tekster findes på begge sprog og bliver brugt", () => {
-  const code = read("frontend/fixmate.js") + read("frontend/papers.js") + read("frontend/text.js").split("export const say")[1];
+  const code = read("frontend/fixmate.js") + read("frontend/papers.js") + read("frontend/money.js") + read("frontend/text.js").split("export const say")[1];
   for (const [key, pair] of Object.entries(TEXT)) {
     assert.equal(pair.length, 2, key);
     assert.ok(pair.every(Boolean), key);
@@ -61,6 +62,30 @@ test("listen til forsikringen", () => {
   assert.deepEqual(byRoom(things, (t) => t.area, "Uden rum").map(([n, rows, sum]) => [n, rows.map((x) => x.name).join(""), sum]), [["stue", "ab", 0.3], ["Uden rum", "c", 0]]);
   assert.equal(csv([["=1+1", 12.5, 'a "b"\nc', null]], true), `\ufeff"'=1+1";12,5;"a ""b"" c";""\r\n`);
   assert.equal(csv([[1.5, "x"]], false), '\ufeff1.5,"x"\r\n');
+});
+test("hvad tingene er værd nu", () => {
+  assert.deepEqual(Object.keys(LIFE), Object.keys(KINDS));
+  const tv = { kind: "tv", price: 7000, bought: "2024-12-30" };
+  assert.ok(Math.abs(worthNow(tv, "2026-12-30") - 5000) < 5);
+  assert.equal(worthNow(tv, "2024-12-30"), 7000);
+  assert.equal(worthNow(tv, "2020-01-01"), 7000); // købt i fremtiden
+  assert.equal(worthNow(tv, "2060-01-01"), 700);
+  assert.equal(worthNow({ ...tv, price: null }, "2026-12-30"), null);
+  assert.equal(worthNow({ ...tv, bought: null }, "2026-12-30"), null);
+  assert.equal(worthAll([tv, { ...tv, price: null }], "2060-01-01"), 700);
+});
+test("hvad huset koster om året", () => {
+  const h = (day, cost) => ({ day, cost });
+  const tasks = [{ thing: "a", history: [h("2025-01-03", 100), h("2026-02-01", 0.1), h("2026-02-02", 0.2), h("2026-03-01", null)] }, { thing: "", history: [h("2026-12-30", 1200)] }];
+  const things = [{ id: "a", price: 50, bought: "2026-05-01" }, { id: "b", price: 90, bought: "2024-05-01" }, { id: "c", price: null, bought: "2020-05-01" }];
+  const y = yearOf(2026, tasks, things);
+  assert.equal(y.months[1], 0.3);
+  assert.equal(y.service, 1200.3);
+  assert.deepEqual(y.top, [["", 1200], ["a", 0.3]]);
+  assert.deepEqual([y.bought.map((t) => t.id), y.buys], [["a"], 50]);
+  assert.equal(perMonth(tasks, "2026-12-30"), 100.03);
+  assert.equal(firstYear(tasks, things, "2026-12-30"), 2024);
+  assert.equal(firstYear([], [], "2026-12-30"), 2026);
 });
 test("telefonnumre kan ringes op", () => {
   assert.equal(tel("+45 12-34 (56)"), "tel:+45123456");

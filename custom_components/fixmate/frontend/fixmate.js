@@ -2,6 +2,7 @@
 import { dress, follow, lookCss, lookTitle, openLook, wear } from "./look.js";
 import { hubTitle, offerUndo, openHub } from "./hub.js";
 import { byRoom, csv, worth } from "./insure.js";
+import { withMoney, worthAll, worthNow } from "./money.js";
 import { withPapers } from "./papers.js";
 import { qrSvg } from "./qr.js";
 import { COUNTRIES, KINDS, TEXT, UNITS, complaint, every, guessKind, say, tel, when } from "./text.js";
@@ -27,7 +28,11 @@ h2 { font-size: 1rem; margin: 22px 2px 8px; }
 h3 { font-size: .95rem; margin: 18px 0 6px; }
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .stat, .row, .tile, .empty { background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
-.stat { padding: 12px; text-align: center; }
+.stat { padding: 12px; text-align: center; font: inherit; color: inherit; }
+.months { display: grid; grid-template-columns: repeat(12, 1fr); gap: 2px; height: 120px; margin: 8px 0 14px; }
+.months div { display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; text-align: center; }
+.months i { display: block; margin: 0 auto; width: 70%; border-radius: 4px 4px 0 0; background: var(--fm); flex: none; }
+.months small { font-size: .65rem; overflow: hidden; }
 .stat b { display: block; font-size: 1.4rem; }
 small, .sub { color: var(--secondary-text-color); font-size: .85rem; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px; margin-bottom: 8px; }
@@ -389,7 +394,7 @@ class Base extends HTMLElement {
   }
 }
 
-const Panel = withPapers(Base);
+const Panel = withMoney(withPapers(Base));
 
 class FixMatePanel extends Panel {
   tab = "overview";
@@ -403,13 +408,14 @@ class FixMatePanel extends Panel {
   /** Et link som /fixmate?thing=… åbner tingen, fx fra RoomMate. */
   follow() {
     const ask = this.data && location.pathname.startsWith("/fixmate") && new URLSearchParams(location.search);
-    if (!ask || !["thing", "new", "receipt", "crafts", "contracts", "cards"].some((x) => ask.has(x))) return;
+    if (!ask || !["thing", "new", "receipt", "crafts", "contracts", "cards", "costs"].some((x) => ask.has(x))) return;
     history.replaceState(history.state, "", location.pathname);
     const id = ask.get("thing");
     if (ask.get("receipt")) setTimeout(() => this.readReceipt(ask.get("receipt")));
     else if (ask.has("crafts")) setTimeout(() => this.crafts());
     else if (ask.has("contracts")) setTimeout(() => this.contracts());
     else if (ask.has("cards")) setTimeout(() => this.cards());
+    else if (ask.has("costs")) setTimeout(() => this.costs());
     else if (id) this.thing(id) && setTimeout(() => this.sheet(id));
     else {
       // En pakke fra PostMate er en ny ting
@@ -456,12 +462,12 @@ class FixMatePanel extends Panel {
     const ending = things.flatMap((t) => ["claims", "warranty", "back"].map((what) => ({ t, what, left: t.left[what], day: t.ends[what] })))
       .filter((x) => x.left !== null && x.left >= 0 && x.left <= (x.what === "back" ? 14 : 90)).sort((a, b) => a.left - b.left);
     const lent = things.filter((t) => t.lent).sort((a, b) => (a.lent.back || "9999").localeCompare(b.lent.back || "9999"));
-    return `<div class="stats"><div class="stat"><b>${things.length}</b><small>${this.t("count")}</small></div><div class="stat"><b>${now.length}</b><small>${this.t("waiting")}</small></div><div class="stat"><b>${esc(this.money(spent))}</b><small>${this.t("spent")}</small></div></div>
+    return `<div class="stats"><div class="stat"><b>${things.length}</b><small>${this.t("count")}</small></div><div class="stat"><b>${now.length}</b><small>${this.t("waiting")}</small></div><button class="stat" data-act="costs"><b>${esc(this.money(spent))}</b><small>${this.t("spent")}</small></button></div>
       <h2>${this.t("now")}</h2>${now.map((t) => this.row(t)).join("") || `<div class="empty">✅ ${this.t("allGood")}</div>`}
       ${this.paperRows()}${soon.length ? `<h2>${this.t("soon")}</h2>${soon.map((t) => this.row(t)).join("")}` : ""}
       ${lent.length ? `<h2>${this.t("lentOut")}</h2>${lent.map((t) => this.lentRow(t, true)).join("")}` : ""}
       ${ending.length ? `<h2>${this.t("warranties")}</h2>${ending.map((x) => `<div class="row"><span class="ico">${{ claims: "⚖️", back: "↩️" }[x.what] || "🛡️"}</span><button class="link t" data-act="thing" data-id="${esc(x.t.id)}"><b>${esc(x.t.name)}</b><small>${this.t(x.what)} · ${esc(when(this.lang, x.left))} · ${esc(this.day(x.day))}</small></button></div>`).join("")}` : ""}
-      <div class="acts"><button class="btn go" data-act="new-thing">＋ ${this.t("addThing")}</button><button class="btn" data-act="receipt">🧾 ${this.t("receipt")}</button><button class="btn" data-act="devices">${this.t("fromHa")}</button><button class="btn" data-act="crafts">👷 ${this.t("crafts")}</button>${this.paperButtons()}<button class="btn" data-act="new-task">＋ ${this.t("addTask")}</button></div>`;
+      <div class="acts"><button class="btn go" data-act="new-thing">＋ ${this.t("addThing")}</button><button class="btn" data-act="receipt">🧾 ${this.t("receipt")}</button><button class="btn" data-act="devices">${this.t("fromHa")}</button><button class="btn" data-act="crafts">👷 ${this.t("crafts")}</button>${this.paperButtons()}${this.moneyButton()}<button class="btn" data-act="new-task">＋ ${this.t("addTask")}</button></div>`;
   }
 
   area(id) {
@@ -473,7 +479,7 @@ class FixMatePanel extends Panel {
     return `<input class="search" type="search" placeholder="${this.t("search")}" aria-label="${this.t("search")}" value="${esc(this.query || "")}">
       <div class="chips">${["all", "nodate", "nofile", "covered", "lent"].map((k) => `<button class="${this.filter === k ? "on" : ""}" data-act="filter" data-id="${k}" aria-pressed="${this.filter === k}">${this.t(`f_${k}`)}</button>`).join("")}</div>
       <div id="list">${this.tiles()}</div>
-      <div class="acts"><button class="btn go" data-act="new-thing">＋ ${this.t("addThing")}</button><button class="btn" data-act="receipt">🧾 ${this.t("receipt")}</button><button class="btn" data-act="devices">${this.t("fromHa")}</button><button class="btn" data-act="crafts">👷 ${this.t("crafts")}</button>${this.paperButtons()}${this.data.things.length ? `<button class="btn" data-act="labels">🏷️ ${this.t("printAll")}</button><button class="btn" data-act="insure">📋 ${this.t("insure")}</button>` : ""}</div>`;
+      <div class="acts"><button class="btn go" data-act="new-thing">＋ ${this.t("addThing")}</button><button class="btn" data-act="receipt">🧾 ${this.t("receipt")}</button><button class="btn" data-act="devices">${this.t("fromHa")}</button><button class="btn" data-act="crafts">👷 ${this.t("crafts")}</button>${this.paperButtons()}${this.moneyButton()}${this.data.things.length ? `<button class="btn" data-act="labels">🏷️ ${this.t("printAll")}</button><button class="btn" data-act="insure">📋 ${this.t("insure")}</button>` : ""}</div>`;
   }
 
   tiles() {
@@ -733,13 +739,15 @@ class FixMatePanel extends Panel {
     this.open(`${this.head(`📋 ${this.t("insure")}`)}<p>${this.t("insureHint")}</p><form>
       <h3>${this.t("insureRooms")}</h3>${rooms.map(([name, rows, sum], n) => `<label class="check"><input type="checkbox" name="room" value="${n}" checked>${esc(name)} (${rows.length})${sum ? ` · ${esc(this.money(sum))}` : ""}</label>`).join("")}
       <label class="check"><input type="checkbox" name="pics" checked>🧾 ${this.t("insurePics")}</label>
-      <p><b>${this.t("insureSum")}: <span id="sum"></span></b></p>
+      <p><b>${this.t("insureSum")}: <span id="sum"></span></b><br>${this.t("insureNow")}: <span id="now"></span></p>
       <div class="acts"><button class="btn go">🖨️ ${this.t("insurePrint")}</button><button class="btn" type="button" id="csv">⬇️ ${this.t("insureCsv")}</button><button class="btn" type="button" data-act="close">${this.t("close")}</button></div></form>
       ${missing.length ? `<h3>${this.t("insureMissing", { n: missing.length })}</h3>${missing.slice(0, 50).map((t) => `<div class="row"><button class="link t" data-act="edit-thing" data-id="${esc(t.id)}"><b>${KINDS[t.kind][0]} ${esc(t.name)}</b><small>${[t.price === null && this.t("noPrice"), !this.proofs(t).length && this.t("noProof")].filter(Boolean).join(" · ")}</small></button></div>`).join("")}` : ""}`);
     const form = this.dialog.querySelector("form");
     const chosen = () => rooms.filter((_, n) => form.querySelector(`[name=room][value="${n}"]`).checked);
     const sum = () => {
-      form.querySelector("#sum").textContent = this.money(worth(chosen().flatMap(([, rows]) => rows)));
+      const things = chosen().flatMap(([, rows]) => rows);
+      form.querySelector("#sum").textContent = this.money(worth(things));
+      form.querySelector("#now").textContent = this.money(worthAll(things, this.data.today));
     };
     form.addEventListener("input", sum);
     sum();
@@ -748,8 +756,8 @@ class FixMatePanel extends Panel {
   }
 
   insureFile(rooms) {
-    const head = ["room", "name", "brand", "model", "serial", "bought", "shop", "price", "proofs"].map((k) => say(this.lang, k));
-    const rows = rooms.flatMap(([room, things]) => things.map((t) => [room, t.name, t.brand, t.model, t.serial, t.bought || "", t.shop, t.price ?? "", this.proofs(t).map((f) => f.name).join(", ")]));
+    const head = ["room", "name", "brand", "model", "serial", "bought", "shop", "price", "insureNow", "proofs"].map((k) => say(this.lang, k));
+    const rows = rooms.flatMap(([room, things]) => things.map((t) => [room, t.name, t.brand, t.model, t.serial, t.bought || "", t.shop, t.price ?? "", worthNow(t, this.data.today) ?? "", this.proofs(t).map((f) => f.name).join(", ")]));
     const url = URL.createObjectURL(new Blob([csv([head, ...rows], !this.lang)], { type: "text/csv" }));
     const link = document.createElement("a");
     link.href = url;
@@ -778,9 +786,9 @@ class FixMatePanel extends Panel {
     }
     if (page.closed) return;
     const facts = (t) => [[t.brand, t.model].filter(Boolean).join(" "), t.serial && `${say(this.lang, "serial")}: ${t.serial}`, t.bought && `${say(this.lang, "bought")} ${this.day(t.bought)}`, t.shop].filter(Boolean).join(" · ");
-    const row = (t) => `<tr><td><b>${esc(t.name)}</b><br><small>${esc(facts(t))}</small>${this.proofs(t).some((f) => !links[f.id]) ? `<br><small>📎 ${esc(this.proofs(t).filter((f) => !links[f.id]).map((f) => f.name).join(", "))}</small>` : ""}${this.proofs(t).some((f) => links[f.id]) ? `<div>${this.proofs(t).filter((f) => links[f.id]).map((f) => `<img src="${esc(links[f.id])}" alt="${esc(f.name)}">`).join("")}</div>` : ""}</td><td class="n">${t.price === null ? "–" : esc(this.money(t.price))}</td></tr>`;
+    const row = (t) => `<tr><td><b>${esc(t.name)}</b><br><small>${esc(facts(t))}</small>${this.proofs(t).some((f) => !links[f.id]) ? `<br><small>📎 ${esc(this.proofs(t).filter((f) => !links[f.id]).map((f) => f.name).join(", "))}</small>` : ""}${this.proofs(t).some((f) => links[f.id]) ? `<div>${this.proofs(t).filter((f) => links[f.id]).map((f) => `<img src="${esc(links[f.id])}" alt="${esc(f.name)}">`).join("")}</div>` : ""}</td><td class="n">${t.price === null ? "–" : esc(this.money(t.price))}${worthNow(t, this.data.today) === null ? "" : `<br><small>${this.t("paperNow", { now: this.money(worthNow(t, this.data.today)) })}</small>`}</td></tr>`;
     page.document.write(`<!doctype html><html lang="${this.lang ? "en" : "da"}"><meta charset="utf-8"><title>${this.t("insureTitle")}</title><style>body{font:13px system-ui;margin:12mm;color:#111;background:#fff}table{width:100%;border-collapse:collapse}td{padding:2mm 0;border-bottom:1px solid #ccc;vertical-align:top;overflow-wrap:anywhere}tr{break-inside:avoid}.n{text-align:right;white-space:nowrap;padding-left:4mm}h2{font-size:15px;margin:6mm 0 1mm;display:flex;justify-content:space-between;break-after:avoid}img{max-width:60mm;max-height:80mm;margin:2mm 2mm 0 0}small{color:#444}</style>
-      <h1>${this.t("insureTitle")}</h1><p>${esc(this.day(this.data.today))} · ${this.t("insureCount", { n: things.length })} · <b>${this.t("insureSum")}: ${esc(this.money(worth(things)))}</b><br><small>${this.t("insureNote")}</small></p>
+      <h1>${this.t("insureTitle")}</h1><p>${esc(this.day(this.data.today))} · ${this.t("insureCount", { n: things.length })} · <b>${this.t("insureSum")}: ${esc(this.money(worth(things)))}</b> · ${this.t("insureNow")}: ${esc(this.money(worthAll(things, this.data.today)))}<br><small>${this.t("insureNote")}</small></p>
       ${rooms.map(([name, rows, sum]) => `<h2><span>${esc(name)}</span><span>${esc(this.money(sum))}</span></h2><table>${rows.map(row).join("")}</table>`).join("")}`);
     page.document.close();
     // Vent på billederne, men ikke for evigt
@@ -845,7 +853,7 @@ class FixMatePanel extends Panel {
     };
     const buy = [say(this.lang, "boughtOn", { day: this.day(bought) }), shop && say(this.lang, "at", { shop })].filter(Boolean).join(" ");
     return `<div class="cover"><div>🧾 <b>${esc(buy)}</b>${price ? ` · ${esc(this.money(price))}` : ""}</div>
-      ${this.lifetime(thing)}${line("claims", "⚖️", "noClaims", "claimsOver")}${line("warranty", "🛡️", "noWarranty", "warrantyOver")}
+      ${this.lifetime(thing)}${this.worthLine(thing)}${line("claims", "⚖️", "noClaims", "claimsOver")}${line("warranty", "🛡️", "noWarranty", "warrantyOver")}
       ${left.back !== null && left.back >= 0 ? `<div class="${left.back <= 3 ? "warn" : ""}">↩️ ${this.t("backTo", { day: this.day(ends.back) })} · ${esc(when(this.lang, left.back))}</div>` : ""}
       <small>${this.reason(guess, thing.claims === null)}</small></div>`;
   }
