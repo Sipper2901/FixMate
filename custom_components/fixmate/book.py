@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from .cover import CLAIMS, PRIVATE, estimate
-from .fields import THING_ID, BookError, add, new_id
+from .fields import THING_ID, BookError, add, new_id, plain
 from .fields import day as _day
 from .fields import number as _number
 from .fields import phone as _phone
@@ -211,7 +211,7 @@ class Book(Papers, Garage):
             "serial": _text(raw.get("serial")),
             "shop": _text(raw.get("shop")),
             "bought": _day(raw.get("bought")),
-            "price": _number(raw.get("price"), 10_000_000),
+            "price": _number(plain(raw.get("price")), 10_000_000),
             "country": country if country in CLAIMS or country == PRIVATE else "",
             # Måneder. None = brug skønnet, 0 = ingen
             "claims": _months(raw.get("claims")),
@@ -657,7 +657,7 @@ class Book(Papers, Garage):
         on = date.fromisoformat(_day(day) or today.isoformat())
         if on > today:
             raise BookError("date")
-        price, free = _number(cost, 10_000_000), _number(saved, 10_000_000)
+        price, free = _number(plain(cost), 10_000_000), _number(plain(saved), 10_000_000)
         fields = ("next", "since", "muted", "told", "kept", "from", "used", "shopped")
         before = {k: task[k] for k in fields}
         row = {"day": on.isoformat(), "cost": price, "note": _text(note, 300), "before": before}

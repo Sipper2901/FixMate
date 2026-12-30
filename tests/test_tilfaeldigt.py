@@ -97,6 +97,7 @@ def _step(rnd: random.Random, book: Book, today: date) -> None:
                         "name": "Skoda",
                         "thing": thing,
                         "check": rnd.choice([None, "2027-01-20", today.isoformat()]),
+                        "tyres": rnd.choice(["", "summer", "winter"]),
                     }
                 ),
                 lambda: book.add_fuel(
@@ -111,6 +112,10 @@ def _step(rnd: random.Random, book: Book, today: date) -> None:
                 ),
                 lambda: book.checked(rnd.choice([*book.cars, ""]), today),
                 lambda: book.car_news(today),
+                lambda: book.tyre_news(today),
+                lambda: book.swap(
+                    rnd.choice([*book.cars, ""]), {"tread": rnd.choice(["", "3,5"])}, today
+                ),
                 lambda: book.remove_car(rnd.choice([*book.cars, ""])),
                 lambda: book.save_paint(
                     {

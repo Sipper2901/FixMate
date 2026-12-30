@@ -20,6 +20,22 @@ export function worthNow(thing, today) {
   return Math.round(thing.price * Math.max(LEAST, 1 - age / (LIFE[thing.kind] || LIFE.other)));
 }
 
+/** "1.250,50", "1250.50" og "1 250" som tal. null, når det ikke er et beløb. */
+export function amount(text) {
+  let raw = String(text ?? "").replace(/kr\.?|\s/gi, "");
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(raw)) raw = raw.replaceAll(",", "");
+  else if (raw.includes(",") || /^\d{1,3}(\.\d{3})+$/.test(raw)) raw = raw.replaceAll(".", "").replace(",", ".");
+  return /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : null;
+}
+
+/** Prisen pr. år for at reparere og for at købe ny. En gammel ting får lidt ekstra tid af reparationen. */
+export function repairOrNew(kind, bought, today, repair, fresh) {
+  const life = LIFE[kind] || LIFE.other;
+  const age = bought ? Math.max(0, (Date.parse(today) - Date.parse(bought)) / 31557600000) : life / 2;
+  const left = Math.max(life / 5, life - age);
+  return { left: Math.round(left * 10) / 10, life, repair: repair / left, buy: fresh / life, fix: repair / left <= fresh / life };
+}
+
 /** Værdien af alle dem, der kan regnes ud. */
 export const worthAll = (things, today) => things.reduce((sum, t) => sum + (worthNow(t, today) || 0), 0);
 
@@ -90,7 +106,29 @@ export const withMoney = (Base) => class extends Base {
     return now === null || !thing.price ? "" : `<div>🏷️ ${this.t("worthNow", { now: this.money(now) })} <small>(${this.t("isGuess")})</small></div>`;
   }
 
+  /** Kan det betale sig at reparere? Regnes ud her på skærmen, og intet bliver gemt. */
+  repairForm(id) {
+    const thing = this.thing(id);
+    if (!thing) return;
+    this.open(`${this.head(`🔧 ${this.t("payOff")}`)}${this.covered({ thing: id }) ? `<p class="warn">⚖️ ${this.t("payCovered")}</p>` : ""}<form>
+      <label>${this.t("payRepair")}<input name="repair" inputmode="decimal" required></label>
+      <label>${this.t("payNew")}<input name="fresh" inputmode="decimal" required value="${esc(thing.price)}"></label>
+      <div role="status" id="answer"></div>
+      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("payCount")}</button><button class="btn" type="button" data-act="thing" data-id="${esc(id)}">${this.t("cancel")}</button></div></form>`);
+    this.onSave = async (data) => {
+      const [repair, fresh] = [amount(data.get("repair")), amount(data.get("fresh"))];
+      const bad = repair === null || !fresh;
+      this.dialog.querySelector(".err").textContent = bad ? say(this.lang, "e_number") : "";
+      const a = bad ? null : repairOrNew(thing.kind, thing.bought, this.data.today, repair, fresh);
+      this.dialog.querySelector("#answer").innerHTML = a ? `<h3>${this.t(a.fix ? "payFix" : "payBuy")}</h3><p>${this.t("paySum", { repair: this.money(cents(a.repair)), buy: this.money(cents(a.buy)) })}<br><small>${this.t("payGuess", { left: a.left.toLocaleString(this._hass.language || "en"), life: a.life })}</small></p>` : "";
+    };
+  }
+
   act(act, data, el) {
+    if (act === "pay-off") {
+      this.repairForm(data.id);
+      return true;
+    }
     if (act !== "costs") return super.act(act, data, el);
     this.costs(Number(data.id) || undefined);
     return true;

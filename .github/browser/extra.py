@@ -97,6 +97,8 @@ async def run(first: Any, house: Any, base: str) -> None:
     await box.locator("[name=name]").fill("Skoda <b>")
     await box.locator("[name=plate]").fill("ab 12 345")
     await box.locator("[name=check]").fill(soon)
+    await box.locator("[name=tyres]").select_option("summer")
+    await box.locator("[name=store]").fill("Kælderen <b>")
     await box.locator(".btn.go").click()
     for km, cost in (("10000", "600"), ("10.500", "x"), ("10500", "750")):
         if not await box.locator("[name=km]").count():
@@ -110,6 +112,12 @@ async def run(first: Any, house: Any, base: str) -> None:
         else:
             await box.locator("[data-act=remove_fuel]").first.wait_for()
     await box.locator(".facts", has_text="1,50").wait_for()
+    await box.locator("[data-act=swap]").click()
+    await box.get_by_text("De ligger her: Kælderen <b>").wait_for()
+    await box.locator("[name=tread]").fill("2,5")
+    await shot("skift-hjul")
+    await box.locator(".btn.go").click()
+    await box.get_by_text("2,5 mm · snart slidt").wait_for()
     await shot("bil")
     await page.goto(f"{base}/fixmate?paints=1", timeout=90000)
     await box.locator("[data-act=paint]").click(timeout=60000)
@@ -125,7 +133,18 @@ async def run(first: Any, house: Any, base: str) -> None:
     await page.locator("#main [data-act=checked]").wait_for()
 
     await page.goto(f"{base}/fixmate?thing={thing}", timeout=90000)
-    await box.locator("[data-act=new-task]").click(timeout=60000)
+    await box.locator("[data-act=pay-off]").click(timeout=60000)
+    await box.get_by_text("Den er stadig dækket").wait_for()  # reklamationsretten løber endnu
+    await box.locator("[name=repair]").fill("x")
+    await box.locator("[name=fresh]").fill("5.000")
+    await box.locator(".btn.go").click()
+    await box.locator(".err:not(:empty)").wait_for()
+    await box.locator("[name=repair]").fill("500")
+    await box.locator(".btn.go").click()
+    await box.locator("#answer", has_text="Reparation:").wait_for()
+    await shot("reparere")
+    await box.locator("form [data-act=thing]").click()
+    await box.locator("[data-act=new-task]").click()
     await box.locator("[name=name]").fill("Ny patron")
     await box.locator("[name=next]").fill("2026-02-01")
     await box.locator("[name=craft]").select_option(index=1)

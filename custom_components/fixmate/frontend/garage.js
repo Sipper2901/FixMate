@@ -2,6 +2,8 @@
 import { say, when } from "./text.js";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const THIN = { summer: 3, winter: 4 }; // mm mønster. Under det er det ved at være tid til nye
+const TYRES = [["summer", "tyres_summer"], ["winter", "tyres_winter"]];
 const FUELS = ["petrol", "diesel", "electric", "other"];
 
 /** Brændstof og strøm til bilerne et bestemt år. */
@@ -18,8 +20,23 @@ export const withGarage = (Base) => class extends Base {
 
   /** På forsiden: biler, der snart skal synes. */
   carRows() {
-    const soon = this.data.cars.filter((c) => c.days !== null && c.days <= 30);
+    const soon = this.data.cars.filter((c) => c.swap || (c.days !== null && c.days <= 30));
     return soon.length ? `<h2>${this.t("checkSoon")}</h2>${soon.map((c) => this.carRow(c)).join("")}` : "";
+  }
+
+  other(c) {
+    return c.tyres === "winter" ? "summer" : "winter";
+  }
+
+  /** Hjulene på bilen, hvor de andre ligger, og om mønsteret er ved at være slidt. */
+  tyreLines(c) {
+    if (!c.tyres) return [];
+    const off = this.other(c);
+    const mm = (k) => (c.tread[k] === null ? "" : ` · ${this.count(c.tread[k])} mm${c.tread[k] < THIN[k] ? ` · ${say(this.lang, "tyreThin")}` : ""}`);
+    return [
+      `${say(this.lang, c.tyres === "winter" ? "on_winter" : "on_summer")}${c.swapped ? ` · ${this.day(c.swapped)}` : ""}${mm(c.tyres)}`,
+      `${say(this.lang, off === "winter" ? "tyres_winter" : "tyres_summer")}: ${c.store || say(this.lang, "tyreWhere")}${mm(off)}`,
+    ];
   }
 
   // --- bilen ---
@@ -27,7 +44,7 @@ export const withGarage = (Base) => class extends Base {
   carRow(c) {
     const check = c.check ? `${this.t(c.days < 0 ? "checkLate" : "checkBy", { day: this.day(c.check) })} · ${esc(when(this.lang, c.days))}` : "";
     const facts = [c.plate, c.km === null ? "" : `${this.count(c.km, 0)} km`].filter(Boolean).join(" · ");
-    return `<div class="row"><span class="ico" aria-hidden="true">🚗</span><button class="link t" data-act="car" data-id="${esc(c.id)}"><b>${esc(c.name)}</b><small>${esc(facts)}</small>${check ? `<br><small${c.days < 0 ? ' class="warn"' : ""}>${check}</small>` : ""}</button><button class="btn" data-act="fuel" data-id="${esc(c.id)}">⛽ ${this.t("addFuel")}</button>${c.days !== null && c.days <= 30 ? `<button class="btn" data-act="checked" data-id="${esc(c.id)}">✓ ${this.t("checked")}</button>` : ""}</div>`;
+    return `<div class="row"><span class="ico" aria-hidden="true">🚗</span><button class="link t" data-act="car" data-id="${esc(c.id)}"><b>${esc(c.name)}</b><small>${esc(facts)}</small>${check ? `<br><small${c.days < 0 ? ' class="warn"' : ""}>${check}</small>` : ""}${c.swap ? `<br><small>🔄 ${this.t("tyreTime")}</small>` : ""}</button><button class="btn" data-act="fuel" data-id="${esc(c.id)}">⛽ ${this.t("addFuel")}</button>${c.days !== null && c.days <= 30 ? `<button class="btn" data-act="checked" data-id="${esc(c.id)}">✓ ${this.t("checked")}</button>` : ""}${c.swap ? `<button class="btn" data-act="swap" data-id="${esc(c.id)}">🔄 ${this.t("tyreSwap")}</button>` : ""}</div>`;
   }
 
   cars() {
@@ -46,9 +63,9 @@ export const withGarage = (Base) => class extends Base {
     this.open(`${this.head(`🚗 ${esc(c.name)}`)}<div class="facts">
       ${line("🔢", esc(c.plate))}${line("📅", c.check ? `${this.t(c.days < 0 ? "checkLate" : "checkBy", { day: this.day(c.check) })} · ${esc(when(this.lang, c.days))}` : "")}
       ${line("🛣️", c.km === null ? "" : `${esc(this.count(c.km, 0))} km`)}${line("💰", c.per_km === null ? "" : this.t("perKm", { cost: this.money(c.per_km), km: this.count(c.driven, 0) }))}
-      ${line("⛽", c.per_100 === null ? "" : this.t("per100", { n: this.count(c.per_100), unit }))}${line("📝", esc(c.note))}</div>
+      ${line("⛽", c.per_100 === null ? "" : this.t("per100", { n: this.count(c.per_100), unit }))}${this.tyreLines(c).map((x) => line("🛞", esc(x))).join("")}${line("📝", esc(c.note))}</div>
       ${c.per_km === null ? `<p><small>${this.t("carHint")}</small></p>` : ""}
-      <div class="acts"><button class="btn go" data-act="fuel" data-id="${esc(c.id)}">⛽ ${this.t("addFuel")}</button><button class="btn" data-act="checked" data-id="${esc(c.id)}">✓ ${this.t("checked")}</button>${thing ? `<button class="btn" data-act="thing" data-id="${esc(thing.id)}">🔧 ${this.t("carThing")}</button>` : ""}<button class="btn" data-act="edit-car" data-id="${esc(c.id)}">✏️ ${this.t("editCar")}</button></div>
+      <div class="acts"><button class="btn go" data-act="fuel" data-id="${esc(c.id)}">⛽ ${this.t("addFuel")}</button><button class="btn" data-act="checked" data-id="${esc(c.id)}">✓ ${this.t("checked")}</button>${c.tyres ? `<button class="btn" data-act="swap" data-id="${esc(c.id)}">🔄 ${this.t("tyreSwap")}</button>` : ""}${thing ? `<button class="btn" data-act="thing" data-id="${esc(thing.id)}">🔧 ${this.t("carThing")}</button>` : ""}<button class="btn" data-act="edit-car" data-id="${esc(c.id)}">✏️ ${this.t("editCar")}</button></div>
       ${c.fuels.length ? `<h3>${this.t("fuels")}</h3>${[...c.fuels].reverse().slice(0, 50).map(row).join("")}` : ""}`, () => this.car(id));
     return undefined;
   }
@@ -63,12 +80,26 @@ export const withGarage = (Base) => class extends Base {
       <label>${this.t("fuelKind")}<select name="fuel">${this.options(FUELS.map((k) => [k, say(this.lang, `fuel_${k}`)]), c.fuel || "petrol")}</select></label>
       <label>${this.t("nextCheck")}<input type="date" name="check" value="${esc(c.check)}"></label><small>${this.t("nextCheckHint")}</small>
       <label>${this.t("checkEvery")}<input name="every" inputmode="numeric" value="${esc(c.every || 24)}"></label>
+      <label>${this.t("tyresNow")}<select name="tyres">${this.options([["", say(this.lang, "tyresSame")], ...TYRES.map(([k, on]) => [k, say(this.lang, on)])], c.tyres || "")}</select></label><small>${this.t("tyresHint")}</small>
+      <label>${this.t("tyreStore")}<input name="store" maxlength="80" placeholder="${this.t("tyreStoreEx")}" value="${esc(c.store)}"></label>
       ${things.length ? `<label>${this.t("carThing")}<select name="thing">${this.options([["", say(this.lang, "noThing")], ...things.map((t) => [t.id, t.name])], mine || "")}</select></label><small>${this.t("carThingHint")}</small>` : ""}
       <label>${this.t("note")}<input name="note" maxlength="300" value="${esc(c.note)}"></label>
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="${c.id ? "car" : "cars"}" data-id="${esc(c.id)}">${this.t("cancel")}</button>${c.id ? `<button class="btn bad" type="button" data-act="remove_car" data-id="${esc(c.id)}">${this.t("remove")}</button>` : ""}</div></form>`);
     this.onSave = async (data) => {
       const ok = await this.do("car", { car: { ...Object.fromEntries(data), id: c.id || "" } });
       if (ok) this.car(c.id || ok.id);
+    };
+  }
+
+  swapForm(id) {
+    const c = this.data.cars.find((x) => x.id === id);
+    if (!c) return;
+    this.open(`${this.head(`🔄 ${esc(c.name)}`)}<p>${this.t(c.tyres === "winter" ? "swap_summer" : "swap_winter")}</p>${c.store ? `<p>📍 ${this.t("tyreAt", { place: c.store })}</p>` : ""}<form>
+      <label>${this.t("tyreOff")}<input name="store" maxlength="80" placeholder="${this.t("tyreStoreEx")}" value="${esc(c.store)}"></label>
+      <label>${this.t("tyreTread")}<input name="tread" inputmode="decimal"></label><small>${this.t("tyreTreadHint")}</small>
+      <p class="err" role="alert"></p><div class="acts"><button class="btn go">✓ ${this.t("tyreDone")}</button><button class="btn" type="button" data-act="car" data-id="${esc(id)}">${this.t("cancel")}</button></div></form>`);
+    this.onSave = async (data) => {
+      if (await this.do("swap", { id, swap: Object.fromEntries(data) })) this.car(id);
     };
   }
 
@@ -125,6 +156,7 @@ export const withGarage = (Base) => class extends Base {
     else if (act === "car") this.car(id);
     else if (act === "edit-car") this.carForm(id);
     else if (act === "fuel") this.fuelForm(id);
+    else if (act === "swap") this.swapForm(id);
     else if (act === "checked") this.armed(el) && this.do(act, { id }).then((ok) => ok && this.toast(say(this.lang, "checkMoved")));
     else if (act === "remove_car") this.armed(el) && this.do(act, { id }).then((ok) => ok && this.cars());
     else if (act === "remove_fuel") this.armed(el) && this.do(act, { id, car: data.car });

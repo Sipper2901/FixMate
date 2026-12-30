@@ -19,7 +19,7 @@
 - 💰 **What does the home cost?** See subscriptions and service together per month and year, what costs the most, and what you have bought. Go back to earlier years.
 - 🏷️ **What is it worth now?** FixMate estimates the value from price, age and type. It is shown on each thing and in the list for insurance.
 - 🎁 **Gift cards.** Save the amount, code and expiry date. You are told 30 and 7 days before it expires, and you can subtract what you have used.
-- 🚗 **The car.** Enter the next inspection, and you are told 30 and 7 days before. Enter kilometres and price when you fill up or charge, and see how much it uses and what a kilometre costs with service and repairs.
+- 🚗 **The car.** Enter the next inspection, and you are told 30 and 7 days before. Enter kilometres and price when you fill up or charge, and see how much it uses and what a kilometre costs with service and repairs. Enter which tyres are on, and you are told when to change them and can see where the others are.
 - 🎨 **Paint and colours.** Save the colour code, gloss, brand and shop for each room, so you can buy the right one again. Add it to the shopping list with one tap.
 - ✍️ **Write to the shop.** When something breaks, FixMate drafts a letter in Danish or English with purchase date, model, serial number and the fault. You edit it and send it yourself.
 - ↩️ **Returns.** Enter the last day to send a thing back, and you are told before it is too late.
@@ -38,7 +38,7 @@
 - 🏠 **RoomMate.** Choose a device on the thing, and [RoomMate](https://github.com/Sipper2901/RoomMate) 0.9.0 shows purchase date and warranty when you tap it.
 - 📋 **For insurance.** Get a list of your things room by room with price, purchase date, serial number and receipts. Print it, save it as a PDF or download it for a spreadsheet. It also shows what's missing a price or a receipt.
 - 📖 **History and cost**, so you can see what service has cost this year.
-- 💰 **The cost of a lifetime.** See on each thing what it has cost in total with service and repairs, and what that is per year.
+- 💰 **The cost of a lifetime.** See on each thing what it has cost in total with service and repairs, and what that is per year. If something breaks, *Repair or replace?* works out which is the better deal.
 - 📷 **Before and after.** Take pictures before you start and when the task is done. They are kept in the history and included in the backup.
 - 🛒 **Needs.** Put the filter on your shopping list with one tap.
 - 📅 The tasks are also a **calendar**, a **to-do list** and a **card** in Home Assistant.
@@ -70,7 +70,7 @@ Tap ✨ at the top. The menu is the same in all seven apps and only shows what y
 - 💰 **Saved.** What the apps have saved you this month and this year. Estimates are marked.
 - 🔔 **Notifications.** Quiet at night, wait until I'm home, and several messages gathered into one. Smoke, water, timers and other urgent things always get through.
 - 🔎 **Search everything.** Type *drill*, for example, and it looks through all your Mate apps at once.
-- 📅 **The week ahead.** Bins, tasks, dinners, birthdays and warranties for the next seven days. Choose a phone to get it as one weekly message too.
+- 📅 **The week ahead.** Bins, appointments, tasks, dinners, birthdays and warranties for the next seven days. Choose a phone to get it as one weekly message too.
 - ↩️ **Undo.** When you delete something, a button right afterwards puts it back.
 - 🚀 **Get started.** See what the app has found in your Home Assistant and set it up with one tap.
 - 💾 **Backup of all apps.** One tap gives you one file with everything from all your Mate apps, including photos, receipts and 3D models. When you import it again, you first see what is in it and choose which apps to use it for. Passwords and keys are not included. Keep the file where only you can get to it.

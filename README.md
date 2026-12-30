@@ -19,7 +19,7 @@
 - 💰 **Hvad koster huset?** Se abonnementer og service samlet pr. måned og år, hvad der koster mest, og hvad I har købt. Bladr tilbage til de andre år.
 - 🏷️ **Hvad er det værd nu?** FixMate skønner værdien ud fra pris, alder og slags. Den står på hver ting og på listen til forsikringen.
 - 🎁 **Gavekort.** Gem beløb, kode og udløbsdato. Du får besked 30 og 7 dage før, det udløber, og kan trække fra, når du har brugt noget af det.
-- 🚗 **Bilen.** Skriv næste syn ind, så får du besked 30 og 7 dage før. Skriv kilometer og beløb, når du tanker eller lader, så kan du se, hvor meget den bruger, og hvad en kilometer koster med service og reparationer.
+- 🚗 **Bilen.** Skriv næste syn ind, så får du besked 30 og 7 dage før. Skriv kilometer og beløb, når du tanker eller lader, så kan du se, hvor meget den bruger, og hvad en kilometer koster med service og reparationer. Skriv, hvilke hjul der er på, så får du besked, når der skal skiftes, og kan se, hvor de andre ligger.
 - 🎨 **Maling og farver.** Gem farvekode, glans, mærke og butik for hvert rum, så du kan købe den rigtige igen. Sæt den på indkøbslisten med ét tryk.
 - ✍️ **Skriv til butikken.** Er noget gået i stykker, laver FixMate et udkast på dansk eller engelsk med købsdato, model, serienummer og fejlen. Du retter i det og sender det selv.
 - ↩️ **Sendes retur.** Skriv den sidste dag for at sende en ting tilbage, så får du besked, før det er for sent.
@@ -38,7 +38,7 @@
 - 🏠 **RoomMate.** Vælg en enhed på tingen, så viser [RoomMate](https://github.com/Sipper2901/RoomMate) 0.9.0 købsdato og garanti, når du trykker på den.
 - 📋 **Til forsikringen.** Få en liste over jeres ting rum for rum med pris, købsdato, serienummer og kvitteringer. Print den, gem den som PDF, eller hent den til et regneark. Den viser også, hvad der mangler en pris eller en kvittering.
 - 📖 **Historik og pris**, så du kan se, hvad service har kostet i år.
-- 💰 **Prisen for hele livet.** Se på hver ting, hvad den i alt har kostet med service og reparationer, og hvad det er om året.
+- 💰 **Prisen for hele livet.** Se på hver ting, hvad den i alt har kostet med service og reparationer, og hvad det er om året. Er noget gået i stykker, regner *Reparere eller ny?* ud, hvad der bedst kan betale sig.
 - 📷 **Før og efter.** Tag billeder, før du går i gang, og når opgaven er lavet. De ligger i historikken og kommer med i backuppen.
 - 🛒 **Skal bruge.** Sæt filteret på din indkøbsliste med ét tryk.
 - 📅 Opgaverne er også en **kalender**, en **huskeliste** og et **kort** i Home Assistant.
@@ -70,7 +70,7 @@ Tryk på ✨ øverst. Menuen er den samme i alle syv apps og viser kun det, dine
 - 💰 **Sparet.** Hvad apps'ene har sparet dig for denne måned og i år. Skøn er markeret.
 - 🔔 **Beskeder.** Ro om natten, vent til jeg er hjemme, og flere beskeder samlet til én. Røg, vand, ure og andet, der haster, kommer altid igennem.
 - 🔎 **Søg i det hele.** Skriv fx *boremaskine*, så leder den i alle dine Mate-apps på én gang.
-- 📅 **Ugens overblik.** Affald, opgaver, aftensmad, fødselsdage og garanti de næste syv dage. Vælg en telefon, så kommer det også som én besked om ugen.
+- 📅 **Ugens overblik.** Affald, aftaler, opgaver, aftensmad, fødselsdage og garanti de næste syv dage. Vælg en telefon, så kommer det også som én besked om ugen.
 - ↩️ **Fortryd.** Når du sletter noget, er der en knap til at lægge det tilbage lige bagefter.
 - 🚀 **Kom i gang.** Se, hvad appen selv har fundet i dit Home Assistant, og sæt det op med ét tryk.
 - 💾 **Backup af alle apps.** Ét tryk giver én fil med det hele fra alle dine Mate-apps, også fotos, kvitteringer og 3D-modeller. Når du henter den ind igen, ser du først, hvad der er i den, og vælger, hvilke apps den skal bruges til. Adgangskoder og nøgler er ikke med. Gem filen et sted, hvor kun du kan komme til den.

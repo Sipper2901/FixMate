@@ -339,6 +339,10 @@ async def _checked(mate: FixMate, data: dict[str, Any]) -> None:
     await mate.checked(data["id"])
 
 
+async def _swap(mate: FixMate, data: dict[str, Any]) -> None:
+    await mate.swap(data["id"], data.get("swap") or {})
+
+
 async def _fuel(mate: FixMate, data: dict[str, Any]) -> Any:
     key = mate.book.add_fuel(data["car"], data["fuel"], mate.today)
     await mate.changed()
@@ -372,6 +376,7 @@ ACTIONS: dict[str, Action] = {
     "car": _car,
     "remove_car": _remove_car,
     "checked": _checked,
+    "swap": _swap,
     "fuel": _fuel,
     "remove_fuel": _remove_fuel,
     "paint": _paint,

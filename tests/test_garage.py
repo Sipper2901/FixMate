@@ -8,7 +8,8 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 
 from custom_components.fixmate.book import Book, BookError
 from custom_components.fixmate.const import DOMAIN
-from custom_components.fixmate.fields import add
+from custom_components.fixmate.fields import add, plain
+from custom_components.fixmate.garage import tyres_due
 
 DAY = date(2026, 12, 30)
 
@@ -103,3 +104,61 @@ async def test_besked_kalender_og_knap(hass, hass_storage, hass_ws_client) -> No
     undo = await do("remove_fuel", car=key, id=fuel["id"])
     assert not mate.book.cars[key]["fuels"]
     assert await mate.undo(undo["undo"]) and mate.book.cars[key]["fuels"]
+
+
+def test_beløb_med_tusinder() -> None:
+    for written, meant in (
+        ("1.500", "1500"), ("12.500,75", "12500,75"), ("1,250.50", "1250.50"), ("1 5,5", "15,5"),
+        ("1.50", "1.50"), ("0.125", "0.125"), ("1,500", "1500"), ("1500", "1500"), (1.234, 1.234),
+        ("", ""), (None, None), ("x", "x"),
+    ):  # fmt: skip
+        assert plain(written) == meant, written
+
+
+def test_hjulene() -> None:
+    book = Book()
+    car = book.save_car({"name": "Skoda", "tyres": "summer", "store": "Kælderen"})
+    book.save_car({"name": "Lada", "tyres": "vrøvl"})
+    days = [DAY.replace(month=10, day=n) for n in (14, 15, 16)]
+    assert [book.tyre_news(d) for d in days] == [[], [car], []]
+    assert [c["swap"] for c in book.public_garage(days[2])["cars"]] == [False, True]
+    book.swap(car, {"store": "Dækhotel", "tread": "4,5"}, days[2])
+    row = book.cars[car]
+    assert (row["tyres"], row["store"], row["swapped"]) == ("winter", "Dækhotel", "2026-10-16")
+    assert row["tread"] == {"summer": 4.5, "winter": None} and not book.tyres(DAY)
+    assert book.tyre_news(date(2027, 4, 1)) == [car]
+    book.save_car({**row, "id": car, "name": "Skoda 2"})  # et nyt navn ændrer ikke hjulene
+    assert book.cars[car]["swapped"] and book.cars[car]["tyre_told"]
+    assert Book.restore(json.loads(json.dumps(book.dump())), "DK", DAY).cars == book.cars
+    book.save_car({**row, "id": car, "tyres": ""})
+    with pytest.raises(BookError):
+        book.swap(car, {}, DAY)
+    assert Book(home="AU").south() and tyres_due("winter", date(2026, 12, 1), south=True)
+    assert [tyres_due("summer", date(2027, m, 1)) for m in (2, 3, 5)] == [True, False, False]
+    # En bil fra før hjulene kom med
+    old = {
+        k: v for k, v in row.items() if k not in ("tyres", "store", "tread", "swapped", "tyre_told")
+    }
+    assert Book({"cars": {car: old}}).cars[car]["tread"] == {"summer": None, "winter": None}
+
+
+async def test_hjulene_på_telefonen(hass, freezer) -> None:
+    freezer.move_to("2026-11-02 12:00:00")
+    hass.config.language = "da"
+    entry = MockConfigEntry(domain=DOMAIN, title="FixMate")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    mate, sent = entry.runtime_data, async_mock_service(hass, "notify", "mobile_app_a")
+    mate.book.set_settings({"phones": ["mobile_app_a"]})
+    key = mate.book.save_car({"name": "Skoda", "tyres": "summer", "store": "Kælderen"})
+    await mate.remind()
+    await hass.async_block_till_done()
+    assert sent[0].data["title"] == "Skoda: sæt vinterhjul på"
+    assert sent[0].data["message"] == "De ligger her: Kælderen"
+    assert mate.for_today()[0]["id"] == f"tyres-{key}"
+    action = sent[0].data["data"]["actions"][0]["action"]
+    for _ in range(2):  # det andet tryk er på en gammel besked
+        hass.bus.async_fire("mobile_app_notification_action", {"action": action})
+        await hass.async_block_till_done()
+    assert mate.book.cars[key]["tyres"] == "winter" and not mate.for_today()

@@ -23,6 +23,25 @@
     {"action": "tag", "data": {"id": "$things", "tag": "mit-maerke"}},
     {"action": "device", "data": {"device": "abc"}},
     {"action": "estimate", "data": {"shop": "Elgiganten", "country": "DK", "brand": "Bosch", "kind": "appliance"}},
-    {"action": "settings", "data": {"settings": {"hour": "$n", "voice": true}}}
+    {"action": "settings", "data": {"settings": {"hour": "$n", "voice": true}}},
+    {"action": "car", "data": {"car": {"name": "$[Skoda|Lada]", "fuel": "$[petrol|diesel|electric]", "check": "$day", "tyres": "$[summer|winter]", "store": "Kælderen"}}},
+    {"action": "car", "data": {"car": {"id": "$cars", "name": "Rettet", "tyres": "$[summer|winter|]"}}},
+    {"action": "fuel", "data": {"car": "$cars", "fuel": {"day": "2026-12-01", "km": "$n", "amount": "$n", "cost": "1.500", "full": true}}},
+    {"action": "remove_fuel", "data": {"car": "$fuels^", "id": "$fuels"}},
+    {"action": "swap", "data": {"id": "$cars", "swap": {"store": "Dækhotel", "tread": "$n"}}},
+    {"action": "checked", "data": {"id": "$cars"}},
+    {"action": "remove_car", "data": {"id": "$cars"}},
+    {"action": "paint", "data": {"paint": {"room": "Stue", "code": "S 0500-N", "color": "#ffffff", "day": "$day", "left": 2.5}}},
+    {"action": "remove_paint", "data": {"id": "$paints"}},
+    {"action": "card", "data": {"card": {"name": "Imerco", "kind": "gift", "left": "1.500", "until": "$day", "code": "123"}}},
+    {"action": "spend", "data": {"id": "$cards", "cost": "$n"}},
+    {"action": "remove_card", "data": {"id": "$cards"}},
+    {"action": "contract", "data": {"contract": {"name": "Mobil", "price": "99,50", "per": "$[month|year]", "until": "$day", "renew": "$[month|year]", "notice": 14}}},
+    {"action": "keep", "data": {"id": "$contracts"}},
+    {"action": "remove_contract", "data": {"id": "$contracts"}},
+    {"action": "craft", "data": {"craft": {"name": "VVS", "phone": "12 34 56 78", "trade": "vvs"}}},
+    {"action": "remove_craft", "data": {"id": "$crafts"}},
+    {"action": "lend", "data": {"id": "$things", "to": "Naboen", "back": "$day"}},
+    {"action": "home", "data": {"id": "$things"}}
   ]
 }
