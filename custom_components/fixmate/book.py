@@ -61,7 +61,7 @@ def add(day: date, n: int, unit: str) -> date:
 
 
 def _text(value: Any, size: int = 80, need: bool = False) -> str:
-    text = " ".join(str(value or "").split())[:size]
+    text = " ".join(str(value or "").split())[:size].strip()
     if need and not text:
         raise BookError("name")
     return text
@@ -220,6 +220,9 @@ class Book:
             for name, empty in later.items():
                 thing.setdefault(name, deepcopy(empty))
         self.tasks = {k: {**LATER_FIELDS, **t} for k, t in self.tasks.items()}
+        for task in self.tasks.values():  # til og med 0.9.0 kunne fortryd tage datoen fra en opgave
+            if not (task["next"] or task["entity"] or task["count"]):
+                task["next"] = date.today().isoformat()
 
     def dump(self) -> dict[str, Any]:
         return {
@@ -620,6 +623,9 @@ class Book:
             "kept": old.get("kept") if due == old.get("next") and source else None,
             "told": old.get("told") if due == old.get("next") else None,
         }
+        if old and not source:  # en anden føler: det, den gamle havde målt, må ikke komme igen
+            empty = {"since": None, "muted": False, "kept": None, "from": None, "used": None}
+            row["history"] = [{**h, "before": {**h["before"], **empty}} for h in row["history"]]
         key = key or new_id()
         self.tasks[key] = row
         return key
@@ -714,7 +720,10 @@ class Book:
             raise BookError("history")
         last = task["history"][-1]
         task["history"] = task["history"][:-1]
-        task.update(last["before"], closed=False)
+        before = dict(last["before"])
+        if not (before["next"] or task["entity"] or task["count"]):
+            before["next"] = task["next"]  # føleren er taget af siden, så datoen er alt, den har
+        task.update(before, closed=False)
         # Alle billederne er stadig i brug, også hvis der er taget nye imens
         task["pics"] = [*last.get("pics", []), *task["pics"]]
 
