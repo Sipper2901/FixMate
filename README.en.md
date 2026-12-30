@@ -61,7 +61,11 @@ The warranty is shown as unknown unless the shop has a fixed one, such as 5 year
 
 **This is an estimate, not legal advice.** What the receipt and the shop say applies. If a foreign online shop sells to your country, your own country's rules usually apply. Then choose your country under *Bought in*. Read more at [ECC-Net](https://www.eccnet.eu).
 
+Open the home cost overview for a five-year estimate covering recurring subscriptions, service and one potential replacement per item at its typical lifespan. Estimates use current prices and recorded data only.
+
 ## ✨ All Mate apps in one
+
+Open **✨ → Customize home** to choose favorites, large text, simple view, today’s schedule and monthly savings. These settings apply across updated Mate apps for your account in this browser. Simple view puts remaining shortcuts under **All tools**. Use **Reset layout** to return to defaults.
 
 Tap ✨ at the top. The menu is the same in all seven apps and only shows what your apps can use.
 
