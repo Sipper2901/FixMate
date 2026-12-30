@@ -22,6 +22,8 @@ REMIND_EVERY = 7  # dage mellem beskeder om den samme opgave
 WARRANTY_NOTICE = 30  # dage før garantien udløber
 RETURN_NOTICE = 3  # dage før den sidste dag, den kan sendes retur
 MAX_PARTS = 30  # reservedele på en ting
+MAX_PICS = 8  # før- og efterbilleder til én gang
+PIC_ROWS = 20  # de seneste gange, hvor billederne bliver gemt
 UNITS = ("days", "weeks", "months", "years")
 KINDS = (
     "other", "washer", "dryer", "dishwasher", "fridge", "oven", "hood", "coffee", "vacuum",
@@ -35,7 +37,7 @@ COUNTER = re.compile(r"^[a-z]{1,20}:[\w-]{1,60}:(runs|hours)$")  # app:maskine:h
 # Det på en opgave, der er kommet til siden, så en ældre servicebog stadig kan læses
 LATER_FIELDS: dict[str, Any] = {
     "count": "", "count_name": "", "per": None, "from": None, "used": None, "ref": "",
-    "shopped": False,
+    "shopped": False, "pics": [],
 }  # fmt: skip
 
 
@@ -99,6 +101,17 @@ def _file(raw: Mapping[str, Any]) -> dict[str, Any]:
     return {**row, "receipt": True} if raw.get("receipt") else row
 
 
+def _pics(raw: Any) -> list[dict[str, Any]]:
+    """Billeder fra før og efter, opgaven blev lavet."""
+    rows = [
+        {**_file(p), "when": "after" if p.get("when") == "after" else "before"}
+        for p in list(raw or [])[:MAX_PICS]
+    ]
+    if any(not p["type"].startswith("image/") for p in rows):
+        raise BookError("backup")
+    return rows
+
+
 def _part(raw: Mapping[str, Any]) -> dict[str, str]:
     """En reservedel: det, der skal købes, varenummeret og et link."""
     url = str(raw.get("url") or "").strip()[:500]
@@ -120,6 +133,7 @@ def _state(raw: Mapping[str, Any]) -> dict[str, Any]:
             "note": _text(h["note"], 300),
             "saved": _number(h.get("saved"), 10_000_000),
             "before": {**_progress(h["before"]), "next": _day(h["before"].get("next"))},
+            **({"pics": pics} if (pics := _pics(h.get("pics"))) else {}),
         }
         for h in raw["history"][-MAX_HISTORY:]
     ]
@@ -129,6 +143,7 @@ def _state(raw: Mapping[str, Any]) -> dict[str, Any]:
         "closed": bool(raw["closed"]),
         "ref": _text(raw.get("ref"), 120),
         "history": history,
+        "pics": _pics(raw.get("pics")),
     }
 
 
@@ -149,6 +164,17 @@ def part_text(part: Mapping[str, str]) -> str:
     return f"{part['name']} ({part['number']})" if part["number"] else part["name"]
 
 
+def shots(task: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Alle billeder på en opgave: dem til næste gang og dem i historikken."""
+    return [*task["pics"], *(p for h in task["history"] for p in h.get("pics", []))]
+
+
+def used_files(data: Mapping[str, Any]) -> set[str]:
+    """Filerne på ting og opgaver i en servicebog, som den er gemt."""
+    files = {f["id"] for t in data["things"].values() for f in t["files"]}
+    return files | {p["id"] for t in data["tasks"].values() for p in shots(t)}
+
+
 class Book:
     """Al data som almindelige ordbøger, så den kan gemmes direkte."""
 
@@ -164,7 +190,8 @@ class Book:
                 if thing["warranty"] == 24:
                     thing["warranty"] = None
                 thing.update(claims=None, country="", warned=[])
-            for name, empty in {"tag": "", "back": None, "back_told": False, "parts": []}.items():
+            later = {"tag": "", "back": None, "back_told": False, "parts": [], "past": {}}
+            for name, empty in later.items():
                 thing.setdefault(name, deepcopy(empty))
         self.tasks = {k: {**LATER_FIELDS, **t} for k, t in self.tasks.items()}
 
@@ -207,6 +234,7 @@ class Book:
             "tag": _text(raw.get("tag", old.get("tag", "")), 200),
             "back": _day(raw.get("back", old.get("back"))),  # sidste dag, den kan sendes retur
             "parts": old.get("parts", []),
+            "past": old.get("past", {}),  # det, opgaver, der er slettet igen, har kostet
         }
         # En ny dato giver en ny besked
         before = self._ends(old) if old else {}
@@ -233,8 +261,10 @@ class Book:
         thing = self.things.pop(key, None)
         if thing is None:
             raise BookError("gone")
-        self.tasks = {k: t for k, t in self.tasks.items() if t["thing"] != key}
-        return [f["id"] for f in thing["files"] if self.file(f["id"]) is None]
+        gone = {k: t for k, t in self.tasks.items() if t["thing"] == key}
+        self.tasks = {k: t for k, t in self.tasks.items() if k not in gone}
+        ids = [f["id"] for f in thing["files"]] + [p["id"] for t in gone.values() for p in shots(t)]
+        return [i for i in ids if self.file(i) is None]
 
     # --- reservedele -----------------------------------------------------------------------
 
@@ -282,7 +312,8 @@ class Book:
             raise BookError("files")
 
     def file(self, file_id: str) -> dict[str, Any] | None:
-        files = (f for t in self.things.values() for f in t["files"])
+        files = [f for t in self.things.values() for f in t["files"]]
+        files += [p for t in self.tasks.values() for p in shots(t)]
         return self.loose.get(file_id) or next((f for f in files if f["id"] == file_id), None)
 
     def remove_file(self, file_id: str, key: str) -> bool:
@@ -369,6 +400,11 @@ class Book:
                 row["files"] = [_file(f) for f in thing["files"][:MAX_FILES]]
                 row["warned"] = [w for w in ("claims", "warranty") if w in thing["warned"]]
                 row["back_told"] = bool(thing["back_told"])
+                row["past"] = {
+                    k: _number(v, 1e9) or 0
+                    for k, v in dict(thing["past"]).items()
+                    if THING_ID.match(k)
+                }
                 row["parts"] = [_part({**p, "id": p["id"]}) for p in thing["parts"][:MAX_PARTS]]
                 book.things[key] = row
             for key, task in raw.tasks.items():
@@ -404,7 +440,7 @@ class Book:
 
     def files(self) -> set[str]:
         """Alle filer, der er i brug."""
-        return {f["id"] for t in self.things.values() for f in t["files"]} | set(self.loose)
+        return used_files(self.dump()) | set(self.loose)
 
     # --- garanti og reklamation ------------------------------------------------------------
 
@@ -479,6 +515,7 @@ class Book:
             "note": str(raw.get("note") or "").strip()[:1000],
             "closed": bool(old.get("closed")) and due == old.get("next"),
             "history": old.get("history", []),
+            "pics": old.get("pics", []),
             "since": old.get("since") if source and per == old.get("per") else None,
             "muted": bool(old.get("muted")) and source,
             # Udsat fra føleren: den rigtige dato huskes stadig, når kun navnet bliver rettet
@@ -494,9 +531,39 @@ class Book:
             raise BookError("gone")
         return self.tasks[key]
 
-    def remove_task(self, key: str) -> None:
-        self._task(key)
+    def remove_task(self, key: str) -> list[str]:
+        """Slet opgaven. Svarer med dens billeder. Det, den har kostet, tæller stadig på tingen."""
+        task = self._task(key)
         del self.tasks[key]
+        self._keep_cost(key, task, task["history"])
+        return [p["id"] for p in shots(task)]
+
+    def _keep_cost(self, key: str, task: Mapping[str, Any], rows: list[dict[str, Any]]) -> None:
+        """Hver opgave for sig, så en sletning kan fortrydes, uden at noget tæller to gange."""
+        cost, thing = sum(h["cost"] or 0 for h in rows), self.things.get(task["thing"])
+        if thing and cost:
+            old = thing["past"].get(key, 0)
+            thing["past"] = {**thing["past"], key: round(old + cost, 2)}
+
+    # --- billeder før og efter -------------------------------------------------------------
+
+    def add_pic(self, key: str, name: str, mime: str, after: bool) -> str:
+        task = self._task(key)
+        if task["closed"]:
+            raise BookError("closed")
+        if not mime.startswith("image/"):
+            raise BookError("type")
+        if len(task["pics"]) >= MAX_PICS:
+            raise BookError("files")
+        pic = {"id": uuid.uuid4().hex, "name": _text(name) or "foto", "type": mime}
+        task["pics"] = [*task["pics"], {**pic, "when": "after" if after else "before"}]
+        return pic["id"]
+
+    def remove_pic(self, key: str, pic: str) -> None:
+        task = self._task(key)
+        if all(p["id"] != pic for p in task["pics"]):
+            raise BookError("gone")
+        task["pics"] = [p for p in task["pics"] if p["id"] != pic]
 
     def done(
         self,
@@ -506,8 +573,10 @@ class Book:
         note: Any = "",
         day: Any = None,
         saved: Any = None,
-    ) -> None:
-        """Opgaven er lavet. Næste gang regnes fra den dag, den blev lavet."""
+    ) -> list[str]:
+        """Opgaven er lavet. Næste gang regnes fra den dag, den blev lavet.
+
+        Svarer med de billeder, der er blevet for gamle og skal slettes."""
         task = self._task(key)
         if task["closed"]:
             raise BookError("closed")
@@ -519,7 +588,13 @@ class Book:
         before = {k: task[k] for k in fields}
         row = {"day": on.isoformat(), "cost": price, "note": _text(note, 300), "before": before}
         row["saved"] = free  # det, det havde kostet uden garantien
-        task["history"] = [*task["history"], row][-MAX_HISTORY:]
+        if task["pics"]:
+            row["pics"], task["pics"] = task["pics"], []
+        rows = [*task["history"], row]
+        self._keep_cost(key, task, rows[:-MAX_HISTORY])
+        gone = [p["id"] for h in rows[:-PIC_ROWS] for p in h.get("pics", [])]
+        rows[:-PIC_ROWS] = [{k: v for k, v in h.items() if k != "pics"} for h in rows[:-PIC_ROWS]]
+        task["history"] = rows[-MAX_HISTORY:]
         if task["every"]:
             task["next"] = add(on, task["every"], task["unit"]).isoformat()
         elif not task["entity"] and not task["count"]:
@@ -532,6 +607,7 @@ class Book:
         task["shopped"] = False
         if task["count"] and task["from"] is not None:  # tæl forfra fra det, der er nået nu
             task.update({"from": round(task["from"] + (task["used"] or 0), 2), "used": 0})
+        return gone
 
     def undo(self, key: str) -> None:
         """Den seneste gang var en fejl: alt bliver, som det var."""
@@ -541,6 +617,8 @@ class Book:
         last = task["history"][-1]
         task["history"] = task["history"][:-1]
         task.update(last["before"], closed=False)
+        # Alle billederne er stadig i brug, også hvis der er taget nye imens
+        task["pics"] = [*last.get("pics", []), *task["pics"]]
 
     def later(self, key: str, today: date, days: int = 7) -> None:
         task = self._task(key)
@@ -695,6 +773,12 @@ class Book:
         rows: Iterable[dict[str, Any]] = (h for t in self.tasks.values() for h in t["history"])
         return round(sum(h["cost"] or 0 for h in rows if h["day"].startswith(f"{year}-")), 2)
 
+    def upkeep(self, key: str) -> float:
+        """Det, service og reparationer på tingen har kostet i hele dens tid."""
+        rows = (h for t in self.tasks.values() if t["thing"] == key for h in t["history"])
+        past = sum(self.things[key]["past"].values())
+        return round(past + sum(h["cost"] or 0 for h in rows), 2)
+
     def saved(self, start: str) -> float:
         """Det, garantien har betalt i en måned eller et år: "2026-12" eller "2026"."""
         rows = (h for t in self.tasks.values() for h in t["history"])
@@ -727,8 +811,9 @@ class Book:
             }
             things.append(
                 {
-                    **{k: v for k, v in thing.items() if k not in ("warned", "back_told")},
+                    **{k: v for k, v in thing.items() if k not in ("warned", "back_told", "past")},
                     "id": key,
+                    "upkeep": self.upkeep(key),
                     "guess": self.cover(thing)["guess"],
                     "ends": {k: d.isoformat() if d else None for k, d in ends.items()},
                     "left": {k: (d - today).days if d else None for k, d in ends.items()},

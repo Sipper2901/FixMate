@@ -28,6 +28,8 @@
 - 🎨 **Your own look.** Tap the palette at the top and choose colour, style and light or dark. It follows you on every screen.
 - 🏠 **RoomMate.** Choose a device on the thing, and [RoomMate](https://github.com/Sipper2901/RoomMate) 0.9.0 shows purchase date and warranty when you tap it.
 - 📖 **History and cost**, so you can see what service has cost this year.
+- 💰 **The cost of a lifetime.** See on each thing what it has cost in total with service and repairs, and what that is per year.
+- 📷 **Before and after.** Take pictures before you start and when the task is done. They are kept in the history and included in the backup.
 - 🛒 **Needs.** Put the filter on your shopping list with one tap.
 - 📅 The tasks are also a **calendar**, a **to-do list** and a **card** in Home Assistant.
 

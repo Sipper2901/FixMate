@@ -28,6 +28,8 @@
 - 🎨 **Dit eget udseende.** Tryk på paletten øverst, og vælg farve, stil og lys eller mørk. Det følger dig på alle skærme.
 - 🏠 **RoomMate.** Vælg en enhed på tingen, så viser [RoomMate](https://github.com/Sipper2901/RoomMate) 0.9.0 købsdato og garanti, når du trykker på den.
 - 📖 **Historik og pris**, så du kan se, hvad service har kostet i år.
+- 💰 **Prisen for hele livet.** Se på hver ting, hvad den i alt har kostet med service og reparationer, og hvad det er om året.
+- 📷 **Før og efter.** Tag billeder, før du går i gang, og når opgaven er lavet. De ligger i historikken og kommer med i backuppen.
 - 🛒 **Skal bruge.** Sæt filteret på din indkøbsliste med ét tryk.
 - 📅 Opgaverne er også en **kalender**, en **huskeliste** og et **kort** i Home Assistant.
 
