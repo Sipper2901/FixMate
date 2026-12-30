@@ -318,7 +318,7 @@ async def test_med_i_den_samlede_backup(hass, entry, tmp_path) -> None:
     assert not (mate.folder / file).exists()
     seen = await menu.look(menu.made[0])
     assert seen["apps"][0]["state"] == "ok" and "1 filer" in seen["apps"][0]["text"]
-    assert len(await menu.restore(["fixmate"], True)) == 2
+    assert len(await menu.restore(["fixmate"], True, seen["preview"])) == 2
     assert json.loads(json.dumps(mate.book.dump())) == before
     assert (mate.folder / file).read_bytes() == PNG
 
