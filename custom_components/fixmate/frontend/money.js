@@ -13,6 +13,24 @@ export const LIFE = {
 };
 const LEAST = 0.1; // noget, der stadig er i brug, er ikke helt uden værdi
 
+// En opsparingsplan ved dagens priser. Hver ting tæller højst én gang.
+export function fiveYears(things, today, monthly, service) {
+  const end = Number(today.slice(0, 4)) + 5;
+  const rows = [];
+  let unknown = 0;
+  for (const t of things) {
+    if (!(t.price > 0) || !t.bought || !Number.isFinite(Date.parse(t.bought)) || t.bought > today) {
+      unknown++;
+      continue;
+    }
+    const due = Number(t.bought.slice(0, 4)) + (LIFE[t.kind] || LIFE.other);
+    if (due < end || (due === end && t.bought.slice(5) <= today.slice(5))) rows.push({ name: t.name, due, price: t.price });
+  }
+  rows.sort((a, b) => a.due - b.due);
+  const reserve = cents(rows.reduce((sum, r) => sum + r.price, 0));
+  return { rows, unknown, reserve, total: cents(reserve + (monthly + service) * 60) };
+}
+
 /** Prisen, der falder lige meget hvert år. null, når prisen eller købsdatoen mangler. */
 export function worthNow(thing, today) {
   if (typeof thing.price !== "number" || !thing.bought) return null;
@@ -82,6 +100,7 @@ export const withMoney = (Base) => class extends Base {
     const now = Number(today.slice(0, 4));
     const y = yearOf(year, tasks, things);
     const service = perMonth(tasks, today);
+    const forecast = fiveYears(things, today, monthly, service);
     const most = Math.max(...y.months, 1);
     const month = (n) => new Date(2026, n, 15).toLocaleDateString(this.lang ? "en-GB" : "da-DK", { month: "short" });
     const name = (id) => {
@@ -91,6 +110,10 @@ export const withMoney = (Base) => class extends Base {
     const nav = (to, sign, label) => `<button class="btn" data-act="costs" data-id="${to}" aria-label="${this.t(label)}"${to < firstYear(tasks, things, today) || to > now ? " disabled" : ""}>${sign}</button>`;
     this.open(`${this.head(`💰 ${this.t("costs")}`)}
       <p><b>${this.t("costsMonth", { cost: this.money(cents(monthly + service)), year: this.money(Math.round((monthly + service) * 12)) })}</b><br><small>${this.t("costsParts", { subs: this.money(monthly), service: this.money(service) })}</small></p>
+      <details><summary>${this.t("fiveTitle", { total: this.money(forecast.total) })}</summary>
+        <p>${this.t("fiveParts", { reserve: this.money(forecast.reserve), month: this.money(forecast.reserve / 60) })}</p>
+        ${forecast.rows.map((r) => `<div class="row"><span class="t">${esc(r.name)} · ${r.due <= now ? this.t("fiveNow") : r.due}</span><b>${esc(this.money(r.price))}</b></div>`).join("")}
+        <small>${this.t("fiveHint", { n: forecast.unknown })}</small></details>
       <div class="acts" style="align-items:center;justify-content:space-between">${nav(year - 1, "‹", "yearBack")}<h3 style="margin:0">${year}</h3>${nav(year + 1, "›", "yearNext")}</div>
       <h3>🔧 ${this.t("costsService")}: ${esc(this.money(y.service))}</h3>
       ${y.service ? `<div class="months">${y.months.map((n, i) => `<div title="${esc(`${month(i)}: ${this.money(n)}`)}" role="img" aria-label="${esc(`${month(i)}: ${this.money(n)}`)}"><i style="height:calc((100% - 18px) * ${(n / most).toFixed(3)})"></i><small>${esc(month(i).slice(0, 3))}</small></div>`).join("")}</div>

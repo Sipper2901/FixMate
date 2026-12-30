@@ -61,7 +61,11 @@ Garantien står som ukendt, medmindre butikken har en fast garanti på varen, fx
 
 **Det er et skøn og ikke juridisk rådgivning.** Det, der står på kvitteringen og hos butikken, gælder. Handler du på en udenlandsk netbutik, der sælger til danskere, gælder de danske regler som regel. Vælg så Danmark under *Købt i*. Læs mere hos [Forbrugerrådet Tænk](https://taenk.dk) og [Forbruger Europa](https://www.forbrugereuropa.dk).
 
+Under **Hvad koster huset?** finder du et femårsskøn. Det bygger på løbende abonnementer, service og én mulig udskiftning pr. ting ved typisk levetid. Beløbene er i dagens priser og omfatter kun det registrerede.
+
 ## ✨ Alle Mate-apps under ét
+
+Åbn **✨ → Tilpas forsiden**. Vælg favoritter, stor tekst, enkel visning, dagens plan og månedens besparelse. Valgene gælder alle opdaterede Mate-apps for din bruger i denne browser. Enkel visning gemmer de øvrige genveje under **Alle funktioner**. Brug **Nulstil visning** for at vende tilbage.
 
 Tryk på ✨ øverst. Menuen er den samme i alle syv apps og viser kun det, dine apps kan bruge.
 
