@@ -10,7 +10,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from .book import Book, BookError
+from .book import Book, BookError, used_files
 
 NAME = "fixmate.json"
 VERSION = 1
@@ -23,7 +23,7 @@ def write(target: Path, data: dict[str, Any], folder: Path, made: datetime) -> N
     """Filer, der ikke er sat på en ting endnu, kommer ikke med."""
     data = {**data, "loose": {}}
     head = {"app": "fixmate", "version": VERSION, "made": made.isoformat(), "data": data}
-    names = dict.fromkeys(f["id"] for t in data["things"].values() for f in t["files"])
+    names = sorted(used_files(data))
     # Billeder og PDF er pakket i forvejen, så de bliver bare lagt ned
     with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED, strict_timestamps=False) as box:
         box.writestr(NAME, json.dumps(head, ensure_ascii=False), zipfile.ZIP_DEFLATED)

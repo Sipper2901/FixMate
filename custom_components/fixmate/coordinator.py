@@ -710,9 +710,10 @@ class FixMate:
         self, key: str, cost: Any = None, note: Any = "", day: Any = None, saved: Any = None
     ) -> None:
         told = self.book.tasks.get(key, {}).get("told")
-        self.book.done(key, self.today, cost, note, day, saved)
+        old = self.book.done(key, self.today, cost, note, day, saved)
         self.hass.bus.async_fire(EVENT_DONE, {"task": key, "name": self.book.title(key)})
         await self.changed()
+        await self.drop_files(old)
         if told:
             await self._clear(key)
 
@@ -759,6 +760,18 @@ class FixMate:
                 self.book.remove_file(file_id, thing)
             else:
                 self.book.drop_loose(file_id=file_id)
+            raise
+        await self.changed()
+        return file_id
+
+    async def add_pic(self, task: str, name: str, data: bytes, mime: str, after: bool) -> str:
+        """Et billede fra før eller efter. Det hører til næste gang, opgaven bliver lavet."""
+        file_id = self.book.add_pic(task, name, mime, after)
+        try:
+            await self.hass.async_add_executor_job(self._write, file_id, data)
+        except OSError:
+            with suppress(BookError):  # opgaven er slettet imens
+                self.book.remove_pic(task, file_id)
             raise
         await self.changed()
         return file_id
@@ -812,6 +825,10 @@ class FixMate:
         before = self.book.files()
         for thing in new.things.values():  # en fil, der mangler i backuppen, skal ikke stå der
             thing["files"] = [f for f in thing["files"] if f["id"] in there]
+        for task in new.tasks.values():
+            for row in (task, *task["history"]):
+                if row.get("pics"):
+                    row["pics"] = [p for p in row["pics"] if p["id"] in there]
         try:
             if replace:
                 new.loose = self.book.loose

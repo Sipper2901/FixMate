@@ -307,3 +307,60 @@ def test_en_fil_fra_foer_1980_stopper_ikke_backuppen(tmp_path) -> None:
     os.utime(tmp_path / file, (0, 0))
     backup.write(tmp_path / "ud.zip", book.dump(), tmp_path, datetime(2026, 12, 29, tzinfo=UTC))
     assert backup.look(tmp_path / "ud.zip", "DK", DAY)[1]["missing"] == 0
+
+
+def test_foer_og_efter_foelger_opgaven(tmp_path) -> None:
+    book = Book()
+    thing = book.save_thing({"name": "Cykel"})
+    key = book.save_task({"name": "Smør kæden", "every": 1, "thing": thing}, DAY)
+    with pytest.raises(BookError, match="type"):
+        book.add_pic(key, "manual.pdf", "application/pdf", False)
+    first = book.add_pic(key, "a.jpg", "image/jpeg", False)
+    last = book.add_pic(key, "b.jpg", "image/jpeg", True)
+    assert book.done(key, DAY) == [] and book.tasks[key]["pics"] == []
+    assert [p["when"] for p in book.tasks[key]["history"][0]["pics"]] == ["before", "after"]
+    assert book.files() == {first, last} and book.file(last)["name"] == "b.jpg"
+    # Med i backuppen, og den samme efter den er hentet ind
+    for name in (first, last):
+        (tmp_path / name).write_bytes(b"x")
+    zipped = tmp_path / "backup.zip"
+    backup.write(zipped, book.dump(), tmp_path, datetime(2026, 1, 31, tzinfo=UTC))
+    again, found = backup.look(zipped, "DK", DAY)
+    assert found["files"] == 2 and found["missing"] == 0
+    assert again.tasks[key]["history"][0]["pics"] == book.tasks[key]["history"][0]["pics"]
+    book.undo(key)
+    assert [p["id"] for p in book.tasks[key]["pics"]] == [first, last]
+    book.remove_pic(key, first)
+    with pytest.raises(BookError, match="gone"):
+        book.remove_pic(key, first)
+    assert book.remove_thing(thing) == [last] and book.files() == set()
+
+
+def test_gamle_billeder_bliver_smidt_ud() -> None:
+    book = Book()
+    key = book.save_task({"name": "Rens", "every": 1}, DAY)
+    names = []
+    gone: list[str] = []
+    for n in range(22):
+        names.append(book.add_pic(key, "a.jpg", "image/jpeg", False))
+        gone += book.done(key, DAY + timedelta(days=n))
+    assert gone == names[:2] and book.files() == set(names[2:])
+    for _ in range(8):
+        book.add_pic(key, "a.jpg", "image/jpeg", True)
+    with pytest.raises(BookError, match="files"):
+        book.add_pic(key, "a.jpg", "image/jpeg", True)
+
+
+def test_hvad_en_ting_har_kostet_i_hele_sin_tid() -> None:
+    book = Book()
+    thing = book.save_thing({"name": "Bil", "price": 100000})
+    key = book.save_task({"name": "Service", "every": 12, "thing": thing}, DAY)
+    for n in range(101):  # kun de seneste 100 gange bliver husket, men prisen tæller stadig
+        book.done(key, DAY + timedelta(days=n), 10)
+    assert len(book.tasks[key]["history"]) == 100 and book.upkeep(thing) == 1010
+    other = book.save_task({"name": "Dæk", "next": "2026-03-01", "thing": thing}, DAY)
+    book.done(other, DAY, "500,50")
+    book.remove_task(other)
+    assert book.upkeep(thing) == 1510.5
+    assert book.public(DAY)["things"][0]["upkeep"] == 1510.5
+    assert Book.restore(book.dump(), "DK", DAY).upkeep(thing) == 1510.5

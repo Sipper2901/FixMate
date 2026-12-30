@@ -57,6 +57,10 @@ small, .sub { color: var(--secondary-text-color); font-size: .85rem; }
 .file { position: relative; display: inline-flex; align-items: center; margin-top: 10px; color: inherit; font-size: 1rem; }
 .file input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
 .line { margin-top: 10px; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.shots { min-width: 0; margin-top: 10px; }
+.shot { position: relative; margin-top: 6px; }
+.shot img { display: block; width: 100%; min-height: 60px; border-radius: 12px; background: var(--fm-soft); }
+.shot .x { position: absolute; top: 4px; right: 4px; border-radius: 50%; background: #000a; color: #fff; }
 .empty { padding: 24px 16px; text-align: center; }
 dialog { width: min(560px, 100%); max-width: 100%; max-height: 92%; border: 0; border-radius: 20px; padding: 0; background: var(--card); color: inherit; }
 dialog::backdrop { background: #0008; }
@@ -279,6 +283,7 @@ class Base extends HTMLElement {
     if (act === "close") this.dialog.close();
     else if (act === "done") this.doneForm(id);
     else if (act === "later") this.do("later", { id });
+    else if (act === "remove_pic") this.do(act, { id, task: el.dataset.task }).then((ok) => ok && this.drawPics(el.dataset.task));
     else return false;
     return el !== null;
   }
@@ -287,6 +292,64 @@ class Base extends HTMLElement {
   covered(task) {
     const thing = this.thing(task.thing);
     return !!thing && Math.max(thing.left.claims ?? -1, thing.left.warranty ?? -1) >= 0;
+  }
+
+  note(key, values) {
+    const place = this.dialog.querySelector(".err");
+    if (place) place.textContent = key ? say(this.lang, key, values) : "";
+  }
+
+  /** Send en fil. Svarer med dens id, eller null når det gik galt og er sagt. */
+  async send(where, file, extra = "") {
+    if (!file) return null;
+    const small = await shrink(file);
+    if (small.size > 10 * 1024 * 1024) {
+      this.note("e_size");
+      return null;
+    }
+    this.note("uploading");
+    try {
+      const answer = await this._hass.fetchWithAuth(`/api/fixmate/upload/${where}?name=${encodeURIComponent(file.name)}${extra}`, { method: "POST", body: small });
+      const body = await answer.json().catch(() => ({}));
+      this.note(answer.ok ? "" : TEXT[`e_${body.message}`] ? `e_${body.message}` : "e_failed");
+      return answer.ok ? body.id : null;
+    } catch {
+      this.note("e_failed");
+      return null;
+    }
+  }
+
+  /** Billederne får et link med underskrift, der kun virker kort. */
+  async showPics() {
+    for (const img of this.dialog.querySelectorAll("img[data-pic]:not([src])")) {
+      try {
+        const { path } = await this._hass.callWS({ type: "auth/sign_path", path: `/api/fixmate/file/${img.dataset.pic}`, expires: 60 });
+        img.src = this._hass.hassUrl ? this._hass.hassUrl(path) : path;
+      } catch {
+        img.hidden = true;
+      }
+    }
+  }
+
+  /** Før og efter ved siden af hinanden. */
+  pics(rows, edit = "") {
+    return `<div class="two">${["before", "after"].map((when) => {
+      const mine = rows.filter((p) => p.when === when);
+      return `<div class="shots"><b>${this.t(when)}</b>${mine.map((p) => `<div class="shot"><img data-pic="${esc(p.id)}" alt="${this.t(when)}">${edit ? `<button class="x" type="button" data-act="remove_pic" data-id="${esc(p.id)}" data-task="${esc(edit)}" aria-label="${this.t("remove")}">✕</button>` : ""}</div>`).join("")}${edit ? `<label class="btn file">📷 ${this.t("takePic")}<input type="file" accept="image/jpeg,image/png,image/webp" data-when="${when}"></label>` : mine.length ? "" : `<small>${this.t("noPic")}</small>`}</div>`;
+    }).join("")}</div>`;
+  }
+
+  drawPics(id) {
+    const place = this.dialog.querySelector("#pics"), task = this.task(id);
+    if (!place || !task) return;
+    place.innerHTML = this.pics(task.pics, id);
+    this.showPics();
+    for (const input of place.querySelectorAll("input[type=file]")) input.addEventListener("change", async () => {
+      const file = input.files[0];
+      input.disabled = true;
+      await this.send(id, file, `&when=${input.dataset.when}`);
+      if (place.isConnected) this.drawPics(id);
+    });
   }
 
   doneForm(id) {
@@ -298,7 +361,9 @@ class Base extends HTMLElement {
       <label>${this.t("cost")}<input name="cost" inputmode="decimal"></label>
       <label>${this.t("who")}<input name="note" maxlength="300"></label>
       ${this.covered(task) ? `<label>🛡️ ${this.t("savedCost")}<input name="saved" inputmode="decimal"></label>` : ""}
-      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("done")}</button></div></form>`);
+      <div id="pics"></div><small>${this.t("picHint")}</small>
+      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("done")}</button></div></form>`, () => this.drawPics(id));
+    this.drawPics(id);
     this.onSave = async (form) => {
       if (await this.do("done", { id, ...Object.fromEntries(form) })) this.dialog.close();
     };
@@ -444,6 +509,7 @@ class FixMatePanel extends Base {
     else if (act === "edit-task") this.taskForm(this.task(id));
     else if (act === "undo") this.do("undo", { id });
     else if (act === "file") this.showFile(id);
+    else if (act === "shots") this.shots(id, Number(data.n));
     else if (act === "download") this.download(`/api/fixmate/file/${id}?download=1`);
     else if (act === "read") this.readFile(id, data.thing, el);
     else if (act === "backup") this.backup();
@@ -468,7 +534,7 @@ class FixMatePanel extends Base {
     const top = this.dialog.scrollTop;
     const tasks = this.data.tasks.filter((t) => t.thing === id);
     const facts = [[thing.brand, thing.model].filter(Boolean).join(" "), thing.serial && `${say(this.lang, "serial")}: ${thing.serial}`, this.area(thing.area), thing.note].filter(Boolean);
-    const past = tasks.flatMap((t) => t.history.map((h) => ({ ...h, name: t.name }))).sort((a, b) => b.day.localeCompare(a.day));
+    const past = tasks.flatMap((t) => t.history.map((h, n) => ({ ...h, n, task: t.id, name: t.name }))).sort((a, b) => b.day.localeCompare(a.day));
     this.open(`${this.head(`${KINDS[thing.kind][0]} ${esc(thing.name)}`)}
       <div class="facts">${facts.map((f) => `<div>${esc(f)}</div>`).join("")}</div>${this.cover(thing)}
       <div class="acts">${this.data.settings.ai ? `<button class="btn" data-act="ask" data-id="${esc(id)}">💬 ${this.t("askManual")}</button>` : ""}<button class="btn" data-act="label" data-id="${esc(id)}">🏷️ ${this.t("label")}</button></div>
@@ -478,7 +544,7 @@ class FixMatePanel extends Base {
       <div class="acts"><button class="btn" data-act="part" data-thing="${esc(id)}">＋ ${this.t("addPart")}</button></div>
       <h3>${this.t("files")}</h3>${thing.files.map((f) => `<div class="row"><button class="link t" data-act="file" data-id="${esc(f.id)}">${f.type === "application/pdf" ? "📄" : "🖼️"} ${esc(f.name)}</button>${this.data.settings.ai ? `<button class="btn" data-act="read" data-id="${esc(f.id)}" data-thing="${esc(id)}">✨ ${this.t("readFile")}</button>` : ""}<button class="btn" data-act="download" data-id="${esc(f.id)}" aria-label="${this.t("download")}: ${esc(f.name)}">⬇️ ${this.t("download")}</button><button class="btn bad" data-act="remove_file" data-id="${esc(f.id)}" data-thing="${esc(id)}">${this.t("remove")}</button></div>`).join("")}
       <div class="acts"><button class="btn go" data-act="receipt" data-id="${esc(id)}">🧾 ${this.t("receipt")}</button><label class="btn file" style="margin:0">${this.t("addManual")}<input type="file" accept="${FILES}"></label></div>
-      ${past.length ? `<h3>${this.t("history")}</h3>${past.slice(0, 30).map((h) => `<div class="facts" style="margin:4px 0">${esc(this.day(h.day))} · ${esc(h.name)}${h.cost ? ` · ${esc(this.money(h.cost))}` : ""}${h.note ? `<br><small>${esc(h.note)}</small>` : ""}</div>`).join("")}` : ""}
+      ${past.length ? `<h3>${this.t("history")}</h3>${past.slice(0, 30).map((h) => `<div class="facts" style="margin:4px 0">${esc(this.day(h.day))} · ${esc(h.name)}${h.cost ? ` · ${esc(this.money(h.cost))}` : ""}${h.pics ? ` <button class="btn" data-act="shots" data-id="${esc(h.task)}" data-n="${h.n}">📷 ${this.t("beforeAfter")}</button>` : ""}${h.note ? `<br><small>${esc(h.note)}</small>` : ""}</div>`).join("")}` : ""}
       <p class="err" role="alert"></p>
       <div class="acts"><button class="btn" data-act="edit-thing" data-id="${esc(id)}">${this.t("editThing")}</button>${thing.device && (this._hass.devices || {})[thing.device] && this._hass.user && this._hass.user.is_admin ? `<button class="btn" data-act="open-device" data-id="${esc(thing.device)}">${this.t("openDevice")}</button>` : ""}<button class="btn bad" data-act="remove_thing" data-id="${esc(id)}">${this.t("remove")}</button></div>`, () => this.sheet(id));
     this.dialog.scrollTop = top;
@@ -488,6 +554,15 @@ class FixMatePanel extends Base {
       if (file) this.send(id, file);
     });
     return undefined;
+  }
+
+  /** Billederne fra en gang, opgaven blev lavet. */
+  shots(id, n) {
+    const task = this.task(id), row = task && task.history[n];
+    if (!row || !row.pics) return;
+    this.open(`${this.head(esc(task.title))}<p>${esc(this.day(row.day))}${row.note ? ` · ${esc(row.note)}` : ""}</p>${this.pics(row.pics)}
+      <div class="acts">${task.thing ? `<button class="btn" data-act="thing" data-id="${esc(task.thing)}">${this.t("goBack")}</button>` : ""}</div>`);
+    this.showPics();
   }
 
   // --- mærke på tingen ---
@@ -557,10 +632,19 @@ class FixMatePanel extends Base {
       ${t.closed ? "" : `<button class="btn go" data-act="done" data-id="${esc(t.id)}">${this.t("done")}</button>`}</div>`;
   }
 
+  /** Det, tingen har kostet i alt, og pr. år, når den er mere end et år gammel. */
+  lifetime(thing) {
+    if (!thing.upkeep) return "";
+    const total = (thing.price || 0) + thing.upkeep;
+    const age = thing.bought ? (new Date(this.data.today) - new Date(thing.bought)) / 31557600000 : 0;
+    return `<div>💰 ${this.t(thing.price ? "lifetime" : "upkeep", { all: this.money(total), fix: this.money(thing.upkeep) })}${age >= 1 && thing.price ? ` · ${this.t("perYear", { n: this.money(total / age) })}` : ""}</div>
+      `;
+  }
+
   /** Købsdato, reklamation og garanti samlet, så det kan ses med ét blik. */
   cover(thing) {
     const { guess, ends, left, bought, shop, price } = thing;
-    if (!bought) return `<div class="cover"><div class="warn">🧾 ${this.t("noDate")}</div></div>`;
+    if (!bought) return `<div class="cover"><div class="warn">🧾 ${this.t("noDate")}</div>${this.lifetime(thing)}</div>`;
     const line = (what, icon, none, over) => {
       const auto = thing[what] === null ? ` <small>(${this.t("isGuess")})</small>` : "";
       if (!ends[what]) return `<div class="old">${icon} ${this.t(none)}</div>`;
@@ -569,7 +653,7 @@ class FixMatePanel extends Base {
     };
     const buy = [say(this.lang, "boughtOn", { day: this.day(bought) }), shop && say(this.lang, "at", { shop })].filter(Boolean).join(" ");
     return `<div class="cover"><div>🧾 <b>${esc(buy)}</b>${price ? ` · ${esc(this.money(price))}` : ""}</div>
-      ${line("claims", "⚖️", "noClaims", "claimsOver")}${line("warranty", "🛡️", "noWarranty", "warrantyOver")}
+      ${this.lifetime(thing)}${line("claims", "⚖️", "noClaims", "claimsOver")}${line("warranty", "🛡️", "noWarranty", "warrantyOver")}
       ${left.back !== null && left.back >= 0 ? `<div class="${left.back <= 3 ? "warn" : ""}">↩️ ${this.t("backTo", { day: this.day(ends.back) })} · ${esc(when(this.lang, left.back))}</div>` : ""}
       <small>${this.reason(guess, thing.claims === null)}</small></div>`;
   }
@@ -590,31 +674,6 @@ class FixMatePanel extends Base {
     if (claims && guess.how === "guess") rows.push(say(this.lang, "how_guess"));
     if (guess.gives) rows.push(say(this.lang, `gives_${guess.gives}`));
     return esc(rows.join(" "));
-  }
-
-  note(key, values) {
-    const place = this.dialog.querySelector(".err");
-    if (place) place.textContent = key ? say(this.lang, key, values) : "";
-  }
-
-  /** Send en fil. Svarer med dens id, eller null når det gik galt og er sagt. */
-  async send(where, file) {
-    if (!file) return null;
-    const small = await shrink(file);
-    if (small.size > 10 * 1024 * 1024) {
-      this.note("e_size");
-      return null;
-    }
-    this.note("uploading");
-    try {
-      const answer = await this._hass.fetchWithAuth(`/api/fixmate/upload/${where}?name=${encodeURIComponent(file.name)}`, { method: "POST", body: small });
-      const body = await answer.json().catch(() => ({}));
-      this.note(answer.ok ? "" : TEXT[`e_${body.message}`] ? `e_${body.message}` : "e_failed");
-      return answer.ok ? body.id : null;
-    } catch {
-      this.note("e_failed");
-      return null;
-    }
   }
 
   // --- en kvittering til en eller flere ting ---

@@ -160,6 +160,28 @@ async def test_filer(hass, entry, hass_client, hass_client_no_auth, tmp_path) ->
     assert (await client.get(f"/api/fixmate/file/{file}")).status == 404
 
 
+async def test_billeder_foer_og_efter(hass, entry, hass_client, hass_ws_client, tmp_path) -> None:
+    mate = entry.runtime_data
+    mate.folder = tmp_path / "fixmate"
+    ws, http = await hass_ws_client(hass), await hass_client()
+    thing = mate.book.save_thing({"name": "Ovn"})
+    key = mate.book.save_task({"name": "Rens", "every": 1, "thing": thing}, mate.today)
+    up = f"/api/fixmate/upload/{key}?name=a.png&when="
+    assert (await http.post(f"{up}before", data=b"%PDF-1.4 x")).status == 400
+    ids = [(await (await http.post(up + w, data=PNG)).json())["id"] for w in ("before", "after")]
+    assert (await http.get(f"/api/fixmate/file/{ids[0]}")).status == 200
+    took = await ask(ws, "remove_pic", {"id": ids[1], "task": key})
+    assert (await http.get(f"/api/fixmate/file/{ids[1]}")).status == 404
+    assert await mate.undo(took["result"]["undo"])
+    assert (await http.get(f"/api/fixmate/file/{ids[1]}")).status == 200
+    await ask(ws, "done", {"id": key, "cost": 75})
+    gone = await ask(ws, "remove_task", {"id": key})
+    assert mate.book.upkeep(thing) == 75 and not mate.book.files()
+    assert await mate.undo(gone["result"]["undo"])
+    assert mate.book.upkeep(thing) == 75 and mate.book.files() == set(ids)
+    assert (await http.get(f"/api/fixmate/file/{ids[0]}")).status == 200
+
+
 async def test_kvittering_fra_start_til_slut(
     hass, entry, hass_client, hass_ws_client, tmp_path
 ) -> None:

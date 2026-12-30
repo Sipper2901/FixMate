@@ -143,8 +143,15 @@ async def _task(mate: FixMate, data: dict[str, Any]) -> Any:
 
 
 async def _remove_task(mate: FixMate, data: dict[str, Any]) -> None:
-    mate.book.remove_task(data["id"])
+    files = mate.book.remove_task(data["id"])
     await mate.changed()
+    await mate.hide_files(files)
+
+
+async def _remove_pic(mate: FixMate, data: dict[str, Any]) -> None:
+    mate.book.remove_pic(data["task"], data["id"])
+    await mate.changed()
+    await mate.hide_files([data["id"]])
 
 
 async def _done(mate: FixMate, data: dict[str, Any]) -> None:
@@ -273,6 +280,7 @@ ACTIONS: dict[str, Action] = {
     "undo": _undo,
     "later": _later,
     "remove_file": _remove_file,
+    "remove_pic": _remove_pic,
     "things": _things,
     "estimate": _estimate,
     "read": _read,
@@ -345,7 +353,11 @@ class UploadView(HomeAssistantView):
             return self.json_message("type", 415)
         try:
             thing = "" if thing == "receipt" else thing  # endnu ikke sat på en ting
-            file_id = await mate.add_file(thing, request.query.get("name", ""), bytes(data), mime)
+            name = request.query.get("name", "")
+            if (when := request.query.get("when")) is None:
+                file_id = await mate.add_file(thing, name, bytes(data), mime)
+            else:  # et billede fra før eller efter, og så er det en opgave
+                file_id = await mate.add_pic(thing, name, bytes(data), mime, when == "after")
         except BookError as err:
             return self.json_message(str(err), 400)
         except OSError:
