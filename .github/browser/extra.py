@@ -184,6 +184,14 @@ async def run(first: Any, house: Any, base: str) -> None:
     await page.wait_for_function("window.printed")
     paper = await page.evaluate("window.printed")
     assert "Boremaskine" in paper and "FD12" in paper and "4.999" in paper, paper
+    # Er siden forladt, når svaret kommer, må en besked eller et vindue ikke give en fejl
+    await page.evaluate("""() => {
+        const el = document.createElement("fixmate-card");
+        const find = (root) => [...root.querySelectorAll("*")].flatMap((x) =>
+            [x, ...(x.shadowRoot ? find(x.shadowRoot) : [])]);
+        el._hass = find(document).find((x) => x.localName === "fixmate-panel")._hass;
+        el.toast("x"); el.open("<p>x</p>");
+    }""")
     assert not bad, bad
     await page.close()
     print("Udlån, håndværkere og brevet virker", flush=True)
