@@ -123,6 +123,10 @@
     "ai": {
       "title": "FixMate mangler sin AI",
       "description": "{entity} er valgt som AI i FixMate, men den findes ikke mere. Vælg en anden i FixMates indstillinger."
+    },
+    "disk": {
+      "title": "FixMate kan ikke gemme",
+      "description": "Disken er fuld, eller der kan ikke skrives på den. Det, du ændrer i Mate-apps'ene nu, kan gå tabt. Se efter lageret under Indstillinger → System → Lager."
     }
   }
 }

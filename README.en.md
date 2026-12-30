@@ -36,6 +36,7 @@
 - 💾 **Export and import.** Download everything as one file, including receipts and manuals. When you import it, you can add what you're missing or replace everything.
 - 🎨 **Your own look.** Tap the palette at the top and choose colour, style and light or dark. It follows you on every screen.
 - 🏠 **RoomMate.** Choose a device on the thing, and [RoomMate](https://github.com/Sipper2901/RoomMate) 0.9.0 shows purchase date and warranty when you tap it.
+- 📘 **Service record.** Selling the car or a machine? Print everything done to it, with dates, kilometres, pictures and what is due next, or save it as a PDF for the buyer. You choose whether the prices are included.
 - 📋 **For insurance.** Get a list of your things room by room with price, purchase date, serial number and receipts. Print it, save it as a PDF or download it for a spreadsheet. It also shows what's missing a price or a receipt.
 - 📖 **History and cost**, so you can see what service has cost this year.
 - 💰 **The cost of a lifetime.** See on each thing what it has cost in total with service and repairs, and what that is per year. If something breaks, *Repair or replace?* works out which is the better deal.
@@ -73,6 +74,8 @@ Tap ✨ at the top. The menu is the same in all seven apps and only shows what y
 - 📅 **The week ahead.** Bins, appointments, tasks, dinners, birthdays and warranties for the next seven days. Choose a phone to get it as one weekly message too.
 - ↩️ **Undo.** When you delete something, a button right afterwards puts it back.
 - 🚀 **Get started.** See what the app has found in your Home Assistant and set it up with one tap.
+- 🌙 **Good night.** The last things before bed: what is open or switched on, what happens tomorrow, and what needs to come out of the freezer.
+- 🩺 **Health check.** One tap shows whether all your apps are well and what you can do if something isn't. If an app can't save or fetch data for a day, you're told on the phone you choose.
 - 💾 **Backup of all apps.** One tap gives you one file with everything from all your Mate apps, including photos, receipts and 3D models. When you import it again, you first see what is in it and choose which apps to use it for. Passwords and keys are not included. Keep the file where only you can get to it.
 - 🗓️ **Automatic backup.** Switch it on, and a backup is saved every week in the folder `mates_backup` next to your configuration. The four newest are kept. Tap *Try* to see whether one works without changing anything. Download a copy to your computer now and then, because the folder is on the same disk.
 

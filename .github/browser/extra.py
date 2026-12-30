@@ -203,6 +203,29 @@ async def run(first: Any, house: Any, base: str) -> None:
     await page.wait_for_function("window.printed")
     paper = await page.evaluate("window.printed")
     assert "Boremaskine" in paper and "FD12" in paper and "4.999" in paper, paper
+    # Servicehæftet til den, der køber den
+    await page.goto(f"{base}/fixmate", timeout=90000)
+    await page.locator("[data-act=tab][data-id=things]").click(timeout=60000)
+    drill = page.locator("[data-act=thing]", has_text="Boremaskine").first
+    await drill.click()
+    await box.locator("[data-act=done]").first.click()
+    await box.locator("[name=note]").fill("Skiftet selv")
+    await box.locator(".btn.go").click()
+    await box.wait_for(state="hidden")
+    await drill.click()
+    await box.locator("[data-act=service]").click()
+    await box.locator("[name=words]").fill("Passet godt <b>")
+    await shot("servicehaefte")
+    await page.evaluate(PAPER)
+    await box.locator("button.go").click()
+    await page.wait_for_function("window.printed")
+    paper = await page.evaluate("window.printed")
+    assert (
+        "Boremaskine" in paper
+        and "FD12" in paper
+        and "Passet godt <b>" in paper
+        and "Skiftet selv" in paper
+    ), paper
     # Er siden forladt, når svaret kommer, må en besked eller et vindue ikke give en fejl
     await page.evaluate("""() => {
         const el = document.createElement("fixmate-card");

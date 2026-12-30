@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { COUNTRIES, KINDS, TEXT, UNITS, complaint, every, guessKind, tel, when } from "../custom_components/fixmate/frontend/text.js";
 import { LIFE, amount, firstYear, perMonth, repairOrNew, worthAll, worthNow, yearOf } from "../custom_components/fixmate/frontend/money.js";
+import { kmOn, serviced } from "../custom_components/fixmate/frontend/service.js";
 import { byRoom, csv } from "../custom_components/fixmate/frontend/insure.js";
 
 const root = new URL("../custom_components/fixmate/", import.meta.url);
 const read = (name) => fs.readFileSync(new URL(name, root), "utf8");
 
 test("alle tekster findes på begge sprog og bliver brugt", () => {
-  const code = read("frontend/fixmate.js") + read("frontend/papers.js") + read("frontend/garage.js") + read("frontend/money.js") + read("frontend/text.js").split("export const say")[1];
+  const code = read("frontend/fixmate.js") + read("frontend/papers.js") + read("frontend/garage.js") + read("frontend/money.js") + read("frontend/service.js") + read("frontend/text.js").split("export const say")[1];
   for (const [key, pair] of Object.entries(TEXT)) {
     assert.equal(pair.length, 2, key);
     assert.ok(pair.every(Boolean), key);
@@ -73,6 +74,17 @@ test("hvad tingene er værd nu", () => {
   assert.equal(worthNow({ ...tv, price: null }, "2026-12-30"), null);
   assert.equal(worthNow({ ...tv, bought: null }, "2026-12-30"), null);
   assert.equal(worthAll([tv, { ...tv, price: null }], "2060-01-01"), 700);
+});
+test("servicehæftet", () => {
+  const fuels = [{ day: "2026-01-01", km: 10000 }, { day: "2026-01-31", km: 13000 }];
+  assert.equal(kmOn(fuels, "2026-01-16"), 11500);
+  assert.equal(kmOn(fuels, "2026-01-31"), 13000);
+  assert.equal(kmOn(fuels, "2025-12-31"), null);
+  assert.equal(kmOn(fuels, "2026-02-01"), null);
+  assert.equal(kmOn([], "2026-02-01"), null);
+  const tasks = [{ thing: "a", name: "Olie", history: [{ day: "2026-01-01" }, { day: "2026-03-01" }] }, { thing: "", name: "Tag", history: [{ day: "2026-02-01" }] }, { thing: "a", name: "Dæk", history: [{ day: "2026-02-01" }] }];
+  assert.deepEqual(serviced(tasks, "a").map((h) => h.name), ["Olie", "Dæk", "Olie"]);
+  assert.deepEqual(serviced(tasks, ""), []);
 });
 test("reparere eller købe ny", () => {
   const ask = (bought, repair, fresh = 5000) => repairOrNew("washer", bought, "2026-12-30", repair, fresh);

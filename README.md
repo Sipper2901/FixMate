@@ -36,6 +36,7 @@
 - 💾 **Eksport og import.** Hent alt som én fil, også kvitteringer og manualer. Når du henter den ind, kan du tilføje det, du mangler, eller erstatte alt.
 - 🎨 **Dit eget udseende.** Tryk på paletten øverst, og vælg farve, stil og lys eller mørk. Det følger dig på alle skærme.
 - 🏠 **RoomMate.** Vælg en enhed på tingen, så viser [RoomMate](https://github.com/Sipper2901/RoomMate) 0.9.0 købsdato og garanti, når du trykker på den.
+- 📘 **Servicehæfte.** Sælger du bilen eller en maskine, så print alt, der er lavet, med datoer, kilometer, billeder og det næste, der skal laves, eller gem det som PDF til køberen. Du vælger selv, om priserne skal med.
 - 📋 **Til forsikringen.** Få en liste over jeres ting rum for rum med pris, købsdato, serienummer og kvitteringer. Print den, gem den som PDF, eller hent den til et regneark. Den viser også, hvad der mangler en pris eller en kvittering.
 - 📖 **Historik og pris**, så du kan se, hvad service har kostet i år.
 - 💰 **Prisen for hele livet.** Se på hver ting, hvad den i alt har kostet med service og reparationer, og hvad det er om året. Er noget gået i stykker, regner *Reparere eller ny?* ud, hvad der bedst kan betale sig.
@@ -73,6 +74,8 @@ Tryk på ✨ øverst. Menuen er den samme i alle syv apps og viser kun det, dine
 - 📅 **Ugens overblik.** Affald, aftaler, opgaver, aftensmad, fødselsdage og garanti de næste syv dage. Vælg en telefon, så kommer det også som én besked om ugen.
 - ↩️ **Fortryd.** Når du sletter noget, er der en knap til at lægge det tilbage lige bagefter.
 - 🚀 **Kom i gang.** Se, hvad appen selv har fundet i dit Home Assistant, og sæt det op med ét tryk.
+- 🌙 **Godnat.** Det sidste, før I går i seng: hvad der er åbent eller tændt, hvad der sker i morgen, og hvad der skal op af fryseren.
+- 🩺 **Sundhedstjek.** Ét tryk viser, om alle apps har det godt, og hvad du kan gøre, hvis noget driller. Kan en app ikke gemme eller hente data i et døgn, får du besked på den telefon, du vælger.
 - 💾 **Backup af alle apps.** Ét tryk giver én fil med det hele fra alle dine Mate-apps, også fotos, kvitteringer og 3D-modeller. Når du henter den ind igen, ser du først, hvad der er i den, og vælger, hvilke apps den skal bruges til. Adgangskoder og nøgler er ikke med. Gem filen et sted, hvor kun du kan komme til den.
 - 🗓️ **Backup af sig selv.** Slå det til, så bliver der gemt en backup hver uge i mappen `mates_backup` ved siden af din opsætning, og de fire nyeste bliver gemt. Tryk *Prøv*, så ser du, om den kan bruges, uden at noget bliver ændret. Tag en kopi ned på din computer en gang imellem, for mappen ligger på den samme disk.
 
