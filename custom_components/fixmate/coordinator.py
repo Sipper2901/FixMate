@@ -34,6 +34,7 @@ from .const import (
     EVENT_DONE,
     FILES,
     HOME,
+    KEEP,
     LATER,
     PANEL_URL,
     SIGNAL,
@@ -42,7 +43,8 @@ from .const import (
     TAG,
 )
 from .speak import Speak, listed
-from .undo import KEEP, Undo
+from .undo import KEEP as REGRET
+from .undo import Undo
 
 _LOGGER = logging.getLogger(__name__)
 MAX_FILE = backup.MAX_FILE
@@ -78,6 +80,22 @@ SAY = {
         "{to} borrowed it. It was due back {day}.",
     ),
     "lent_week": ("{thing} skal hjem fra {to}", "{thing} is due back from {to}"),
+    "contract": ("Vil I beholde {name}?", "Do you want to keep {name}?"),
+    "contract_renew": (
+        "Det skal siges op senest {last}. Ellers bliver det fornyet {day}.",
+        "Cancel by {last}. Otherwise it renews on {day}.",
+    ),
+    "contract_text": (
+        "Bindingen udløber {day}. Sig det op senest {last}, hvis det skal slutte der.",
+        "The minimum term ends on {day}. Cancel by {last} to end it then.",
+    ),
+    "contract_week": ("Sidste dag at sige {name} op", "Last day to cancel {name}"),
+    "contract_plan": ("{name}: Sidste dag at sige op", "{name}: Last day to cancel"),
+    "keep": ("Behold det", "Keep it"),
+    "card": ("Husk gavekortet til {name}", "Remember the gift card for {name}"),
+    "card_text": ("Det udløber {day}.", "It expires on {day}."),
+    "card_left": ("Der er {left} tilbage.", "There is {left} left."),
+    "card_week": ("Gavekortet til {name} udløber", "The gift card for {name} expires"),
     "home": ("Den er kommet tilbage", "It is back"),
     "call": ("Ring til {name}", "Call {name}"),
     "guess": (" (skøn)", " (estimate)"),
@@ -166,7 +184,7 @@ class FixMate:
         self.book = Book()
         self.store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self.folder = Path(hass.config.path(FILES))
-        self.regrets = Undo(lambda: self.book, ("things", "tasks", "crafts"))
+        self.regrets = Undo(lambda: self.book, ("things", "tasks", "crafts", "contracts", "cards"))
         self._hidden: dict[str, CALLBACK_TYPE] = {}  # filer, der snart bliver slettet
         self._import: tuple[Path, datetime] | None = None  # en backup, der er set, men ikke valgt
         self._watched: set[str] = set()
@@ -180,6 +198,7 @@ class FixMate:
     async def load(self) -> None:
         self.book = Book(await self.store.async_load(), self.hass.config.country or "DK")
         await self.hass.async_add_executor_job(self._sweep)
+        self.book.roll(self.today)
         self.watch()
         self.entry.async_on_unload(self._unwatch)
         self.entry.async_on_unload(self._forget_hidden)
@@ -280,7 +299,49 @@ class FixMate:
                     "url": f"/{PANEL_URL}?thing={key}",
                 }
             )
+        rows += [
+            {
+                "id": f"contract-{key}",
+                "icon": "📑",
+                "text": self.say("contract", name=self.book.contracts[key]["name"]),
+                "note": self._contract_text(self.book.contracts[key]),
+                "level": "today",
+                "url": f"/{PANEL_URL}?contracts=1",
+            }
+            for key in self.book.deciding(self.today)
+        ]
+        rows += [
+            {
+                "id": f"card-{key}",
+                "icon": "🎁",
+                "text": self.say("card", name=self.book.cards[key]["name"]),
+                "note": self._card_text(self.book.cards[key]),
+                "level": "today",
+                "url": f"/{PANEL_URL}?cards=1",
+            }
+            for key in self.book.expiring(self.today, 7)
+        ]
         return rows
+
+    def money(self, value: float) -> str:
+        text = f"{value:.2f}".removesuffix(".00")
+        currency = self.hass.config.currency
+        text = text.replace(".", ",") if self.danish else text
+        return f"{text} {'kr.' if currency == 'DKK' else currency}"
+
+    def _contract_text(self, row: dict[str, Any]) -> str:
+        last = self.book.last_call(row)
+        until = date.fromisoformat(row["until"])
+        # Den fornyer sig dagen efter, perioden slutter
+        day = until + timedelta(days=1) if row["renew"] else until
+        what = "contract_renew" if row["renew"] else "contract_text"
+        return self.say(what, last=f"{last:%d.%m.%Y}", day=f"{day:%d.%m.%Y}")
+
+    def _card_text(self, row: dict[str, Any]) -> str:
+        text = self.say("card_text", day=f"{date.fromisoformat(row['until']):%d.%m.%Y}")
+        return (
+            f"{text} {self.say('card_left', left=self.money(row['left']))}" if row["left"] else text
+        )
 
     def _lent_text(self, lent: dict[str, Any]) -> str:
         day = f"{date.fromisoformat(lent['back']):%d.%m.%Y}"
@@ -307,6 +368,11 @@ class FixMate:
             about = " · ".join(x for x in (craft["trade"], craft["phone"]) if x)
             rows.append({"icon": "👷", "text": craft["name"], "note": about,
                          "words": craft["note"], "url": f"/{PANEL_URL}?crafts=1"})  # fmt: skip
+        for icon, what, papers in (
+            ("📑", "contracts", self.book.contracts), ("🎁", "cards", self.book.cards),
+        ):  # fmt: skip
+            rows += [{"icon": icon, "text": r["name"], "note": r["note"],
+                      "url": f"/{PANEL_URL}?{what}=1"} for r in papers.values()]  # fmt: skip
         return rows
 
     def week(self) -> list[dict[str, Any]]:
@@ -326,6 +392,15 @@ class FixMate:
             if lent and lent["back"] and lent["back"] <= last.isoformat():
                 text = self.say("lent_week", thing=thing["name"], to=lent["to"])
                 rows.append({"icon": "🤝", "text": text, "day": lent["back"]})
+        for key in self.book.deciding(self.today):
+            row = self.book.contracts[key]
+            if (end := self.book.last_call(row)) and end <= last:
+                text = self.say("contract_week", name=row["name"])
+                rows.append({"icon": "📑", "text": text, "day": end.isoformat()})
+        for key in self.book.expiring(self.today, 7):
+            row = self.book.cards[key]
+            text = self.say("card_week", name=row["name"])
+            rows.append({"icon": "🎁", "text": text, "day": row["until"]})
         return rows
 
     def for_saved(self) -> list[dict[str, Any]]:
@@ -655,12 +730,13 @@ class FixMate:
     # --- beskeder --------------------------------------------------------------------------
 
     async def _hourly(self, now: datetime) -> None:
+        moved = self.book.roll(self.today)
         if dt_util.as_local(now).hour == self.book.settings["hour"]:
             await self.remind()
         if self._import and now - self._import[1] > timedelta(hours=1):
             await self.forget_import()
         gone = self.book.drop_loose(self.today)
-        if gone or self.count():
+        if gone or self.count() or moved:
             await self.changed()
             await self.drop_files(gone)
         self.buy()
@@ -693,6 +769,19 @@ class FixMate:
             title, text = self.say("lent", thing=thing["name"]), self._lent_text(thing["lent"])
             actions = [{"action": HOME + key, "title": self.say("home")}]
             home.append((title, text, f"fixmate-lent-{key}", actions))
+        deciding, cards = self.book.paper_news(self.today)
+        for key in deciding:
+            row = self.book.contracts[key]
+            actions = [{"action": KEEP + key, "title": self.say("keep")}]
+            if row["phone"]:
+                call = {"action": "URI", "uri": f"tel:{dial(row['phone'])}"}
+                actions.append({**call, "title": self.say("call", name=row["name"])})
+            title = self.say("contract", name=row["name"])
+            home.append((title, self._contract_text(row), f"fixmate-contract-{key}", actions))
+        for key in cards:
+            row = self.book.cards[key]
+            title = self.say("card", name=row["name"])
+            ends.append((title, self._card_text(row), f"fixmate-card-{key}"))
         if len(tasks) > SINGLE:
             names = "\n".join(f"• {self.book.title(k)}" for k in tasks[:10])
             await self._push(self.say("many", n=len(tasks)), names, "fixmate")
@@ -714,7 +803,7 @@ class FixMate:
                 await self._push(*row)
         for row in (*ends, *home):
             await self._push(*row)
-        if tasks or ending or back or lent:
+        if tasks or ending or back or lent or deciding or cards:
             await self.changed()
 
     async def test(self) -> int:
@@ -761,6 +850,10 @@ class FixMate:
             if self.book.things[key]["lent"]:
                 await self.home(key)
             return
+        if action.startswith(KEEP):
+            if (key := action.removeprefix(KEEP)) in self.book.deciding(self.today):
+                await self.keep(key)
+            return
         for start, act in ((DONE, self.done), (LATER, self.later)):
             key = action.removeprefix(start)
             # Trykket kan komme fra en gammel besked, så opgaven skal stadig vente
@@ -792,6 +885,12 @@ class FixMate:
         self.book.home_again(key)
         await self.changed()
         await self._clear(f"lent-{key}")
+
+    async def keep(self, key: str) -> None:
+        """Abonnementet skal fortsætte."""
+        self.book.keep(key)
+        await self.changed()
+        await self._clear(f"contract-{key}")
 
     async def shop(self, text: str, quiet: bool = False) -> bool:
         """Sæt varen på den valgte liste eller på MenuMates."""
@@ -947,7 +1046,7 @@ class FixMate:
 
         if old := self._hidden.pop(ids[0], None):
             old()
-        self._hidden[ids[0]] = async_call_later(self.hass, KEEP + 60, later)
+        self._hidden[ids[0]] = async_call_later(self.hass, REGRET + 60, later)
 
     @callback
     def _forget_hidden(self) -> None:

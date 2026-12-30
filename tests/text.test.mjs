@@ -8,11 +8,11 @@ const root = new URL("../custom_components/fixmate/", import.meta.url);
 const read = (name) => fs.readFileSync(new URL(name, root), "utf8");
 
 test("alle tekster findes på begge sprog og bliver brugt", () => {
-  const code = read("frontend/fixmate.js") + read("frontend/text.js").split("export const say")[1];
+  const code = read("frontend/fixmate.js") + read("frontend/papers.js") + read("frontend/text.js").split("export const say")[1];
   for (const [key, pair] of Object.entries(TEXT)) {
     assert.equal(pair.length, 2, key);
     assert.ok(pair.every(Boolean), key);
-    if (/^(why|gives|f|w)_/.test(key) || key === "claimsTo" || key === "warrantyTo") continue; // sat sammen af to dele
+    if (/^(why|gives|f|w|per|paid)_/.test(key) || key === "claimsTo" || key === "warrantyTo") continue; // sat sammen af to dele
     if (!key.startsWith("e_")) assert.ok(code.includes(`"${key}"`), `${key} bruges ikke`);
   }
   for (const [, key] of code.matchAll(/this\.t\("(\w+)"/g)) assert.ok(TEXT[key], key);
@@ -25,7 +25,7 @@ test("slags og enheder er de samme som i Python", () => {
   for (const [kind, [, , , tasks]] of Object.entries(KINDS)) for (const x of tasks) assert.ok(UNITS[x[3]] && x[2] > 0 && [4, 6].includes(x.length), kind);
 });
 test("fejlkoder har en tekst", () => {
-  for (const [, key] of (read("book.py") + read("scan.py") + read("backup.py") + read("coordinator.py")).matchAll(/BookError\("(\w+)"\)/g)) if (!["phones", "history"].includes(key)) assert.ok(TEXT[`e_${key}`], key);
+  for (const [, key] of (read("book.py") + read("fields.py") + read("papers.py") + read("scan.py") + read("backup.py") + read("coordinator.py")).matchAll(/BookError\("(\w+)"\)/g)) if (!["phones", "history"].includes(key)) assert.ok(TEXT[`e_${key}`], key);
 });
 test("alt fra skønnet har en tekst, og landene er de samme", () => {
   const cover = read("cover.py");

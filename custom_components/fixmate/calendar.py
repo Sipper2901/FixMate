@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.core import HomeAssistant
@@ -37,6 +37,17 @@ class FixMateCalendar(FixMateEntity, CalendarEntity):
             for k in book.things
             for what, day in book.ends(k).items()
             if day
+        ]
+        ends = self.mate.say
+        rows += [
+            (day, f"📑 {ends('contract_plan', name=r['name'])}", r["note"])
+            for r in book.contracts.values()
+            if (day := book.last_call(r)) and r["kept"] != r["until"]
+        ]
+        rows += [
+            (date.fromisoformat(r["until"]), f"🎁 {ends('card_week', name=r['name'])}", r["note"])
+            for r in book.cards.values()
+            if r["until"] and r["left"] != 0
         ]
         return [
             CalendarEvent(start=d, end=d + timedelta(days=1), summary=s, description=n or None)

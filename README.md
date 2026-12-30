@@ -15,6 +15,8 @@
 - 🔩 **Reservedele.** Skriv, hvilke dele en ting bruger, med varenummer og et link til butikken. Så kan du sætte dem på indkøbslisten med ét tryk.
 - 🤝 **Udlånt.** Skriv, hvem der har lånt boremaskinen, og hvornår den skal være tilbage. Så får du besked den dag og igen efter en uge. Spørg også Assist: *Hvem har lånt boremaskinen?*
 - 👷 **Håndværkere.** Gem VVS'eren og elektrikeren med nummer og mail, og vælg dem på en opgave. Så ringer du direkte fra opgaven eller fra beskeden på telefonen.
+- 📑 **Abonnementer og kontrakter.** Skriv mobil, streaming, forsikring og fitness ind med pris, binding og varsel. Du får besked 14 dage før den sidste dag, det kan siges op, og kan trykke *Behold det* i beskeden. Se også, hvad det hele koster om måneden.
+- 🎁 **Gavekort.** Gem beløb, kode og udløbsdato. Du får besked 30 og 7 dage før, det udløber, og kan trække fra, når du har brugt noget af det.
 - ✍️ **Skriv til butikken.** Er noget gået i stykker, laver FixMate et udkast på dansk eller engelsk med købsdato, model, serienummer og fejlen. Du retter i det og sender det selv.
 - ↩️ **Sendes retur.** Skriv den sidste dag for at sende en ting tilbage, så får du besked, før det er for sent.
 - 🔔 **Besked på telefonen**, når en opgave skal laves, og igen efter en uge. Tryk *Lavet* eller *Om en uge* i beskeden.

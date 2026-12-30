@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,46 @@ async def run(first: Any, house: Any, base: str) -> None:
     call = box.locator("a[href='tel:+4512345678']")
     await call.wait_for()
     await shot("haandvaerkere")
+
+    # Et abonnement, der snart skal siges op, og et gavekort, der bliver brugt af
+    soon = (date.today() + timedelta(days=20)).isoformat()
+    await page.goto(f"{base}/fixmate?contracts=1", timeout=90000)
+    await box.locator("[data-act=contract]").first.click(timeout=60000)
+    await box.locator("[name=name]").fill("Mobil <b>")
+    await box.locator("[name=price]").fill("199")
+    await box.locator("[name=renew]").select_option("year")
+    await box.locator(".btn.go").click()
+    await (
+        box.locator(".err", has_text="perioden")
+        .or_(box.locator(".err", has_text="period"))
+        .wait_for()
+    )
+    await box.locator("[name=until]").fill(soon)
+    await box.locator("[name=notice]").fill("14")
+    await shot("abonnement")
+    await box.locator(".btn.go").click()
+    keep = box.locator("[data-act=keep]")
+    await keep.wait_for()
+    await shot("abonnementer")
+    await keep.click()
+    await keep.wait_for(state="detached")
+    await page.goto(f"{base}/fixmate?cards=1", timeout=90000)
+    await box.locator("[data-act=card]").first.click(timeout=60000)
+    await box.locator("[name=name]").fill("Imerco")
+    await box.locator("[name=left]").fill("500")
+    await box.locator("[name=until]").fill(soon)
+    await box.locator("[name=code]").fill("1234-5678")
+    await box.locator(".btn.go").click()
+    await box.locator("[data-act=use-card]").click()
+    await box.locator("summary").click()
+    await box.get_by_text("1234-5678").wait_for()
+    await box.locator("[name=cost]").fill("120,50")
+    await box.locator(".btn.go").click()
+    await box.get_by_text("379,50").first.wait_for()
+    await shot("gavekort")
+    await box.locator("[data-act=close]").click()
+    await page.locator("#main [data-act=use-card]").wait_for()
+    await shot("husk-ogsaa")
 
     await page.goto(f"{base}/fixmate?thing={thing}", timeout=90000)
     await box.locator("[data-act=new-task]").click(timeout=60000)
