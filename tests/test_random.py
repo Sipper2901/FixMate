@@ -22,12 +22,12 @@ def test_en_opgave_uden_sin_ting() -> None:
 @pytest.mark.parametrize("seed", range(6))
 async def test_bogen_kan_altid_laeses_igen(seed) -> None:
     luck, book, keys = random.Random(seed), Book(), []
-    regrets = Undo(lambda: book, ("things", "tasks", "crafts"))
+    regrets = Undo(lambda: book, ("things", "tasks", "crafts", "contracts", "cards"))
 
     def one() -> None:
         thing, task = luck.choice([*book.things, ""]), luck.choice([*book.tasks, ""])
         craft = luck.choice([*book.crafts, ""])
-        match luck.randrange(12):
+        match luck.randrange(15):
             case 0:
                 book.save_thing({"name": "Ovn", "bought": "2025-05-01"})
             case 1 | 2:
@@ -53,6 +53,12 @@ async def test_bogen_kan_altid_laeses_igen(seed) -> None:
                 book.save_craft({"name": "Bo", "phone": "12 34 56 78"})
             case 11:
                 book.remove_craft(craft)
+            case 12:
+                book.save_contract({"name": "Mobil", "until": "2027-01-31", "renew": "year"})
+            case 13:
+                book.spend(book.save_card({"name": "Imerco", "left": 100}), 40)
+            case 14:
+                luck.choice((book.remove_contract, book.keep))(luck.choice([*book.contracts, ""]))
 
     async def work() -> None:
         one()

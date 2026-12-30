@@ -291,6 +291,38 @@ async def _remove_craft(mate: FixMate, data: dict[str, Any]) -> None:
     await mate.changed()
 
 
+async def _contract(mate: FixMate, data: dict[str, Any]) -> Any:
+    key = mate.book.save_contract(data["contract"])
+    mate.book.roll(mate.today)  # en dag, der er gået, er allerede fornyet
+    await mate.changed()
+    return {"id": key}
+
+
+async def _remove_contract(mate: FixMate, data: dict[str, Any]) -> None:
+    mate.book.remove_contract(data["id"])
+    await mate.changed()
+
+
+async def _keep(mate: FixMate, data: dict[str, Any]) -> None:
+    await mate.keep(data["id"])
+
+
+async def _card(mate: FixMate, data: dict[str, Any]) -> Any:
+    key = mate.book.save_card(data["card"])
+    await mate.changed()
+    return {"id": key}
+
+
+async def _remove_card(mate: FixMate, data: dict[str, Any]) -> None:
+    mate.book.remove_card(data["id"])
+    await mate.changed()
+
+
+async def _spend(mate: FixMate, data: dict[str, Any]) -> None:
+    mate.book.spend(data["id"], data.get("cost"))
+    await mate.changed()
+
+
 ACTIONS: dict[str, Action] = {
     "thing": _thing,
     "remove_thing": _remove_thing,
@@ -317,6 +349,12 @@ ACTIONS: dict[str, Action] = {
     "home": _home,
     "craft": _craft,
     "remove_craft": _remove_craft,
+    "contract": _contract,
+    "remove_contract": _remove_contract,
+    "keep": _keep,
+    "card": _card,
+    "remove_card": _remove_card,
+    "spend": _spend,
     "part": _part,
     "remove_part": _remove_part,
     "shop_part": _shop_part,
@@ -342,7 +380,7 @@ async def ws_do(
         return
     try:
         work = ACTIONS[msg["action"]](mate, msg["data"])
-        gone = msg["action"].startswith("remove_")
+        gone = msg["action"] == "spend" or msg["action"].startswith("remove_")
         result = await (mate.regrets.run(work) if gone else work)
     except BookError as err:
         connection.send_error(msg["id"], str(err), str(err))

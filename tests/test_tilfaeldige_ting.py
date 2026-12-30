@@ -79,6 +79,6 @@ def test_alt_er_der_efter_en_backup(seed: int) -> None:
         if n % 5 == 0:
             saved = json.loads(json.dumps(book.dump()))
             back = Book.restore(saved, "DK", today).dump()
-            for part in ("things", "tasks", "crafts", "settings"):
+            for part in ("things", "tasks", "crafts", "contracts", "cards", "settings"):
                 assert back[part] == saved[part]
             book.public(today)

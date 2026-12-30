@@ -36,7 +36,7 @@ def _raw(rnd: random.Random, book: Book) -> dict:
 def _step(rnd: random.Random, book: Book, today: date) -> None:
     key = rnd.choice([*book.tasks, "findes_ikke"])
     thing = rnd.choice([*book.things, "findes_ikke"])
-    what = rnd.randint(0, 13)
+    what = rnd.randint(0, 15)
     if what <= 1:
         book.save_task(_raw(rnd, book), today)
     elif what <= 3:
@@ -67,6 +67,30 @@ def _step(rnd: random.Random, book: Book, today: date) -> None:
                 lambda: book.save_part(thing, {"name": "Pose"}),
                 lambda: book.news(today),
                 lambda: book.ask_back(today),
+                lambda: book.save_contract(
+                    {
+                        "id": rnd.choice([*book.contracts, ""]),
+                        "name": "Mobil",
+                        "until": rnd.choice([None, "2027-01-31", today.isoformat()]),
+                        "renew": rnd.choice(["", "quarter", "year"]),
+                        "notice": 30,
+                        "price": 9.5,
+                    }
+                ),
+                lambda: book.keep(rnd.choice([*book.contracts, ""])),
+                lambda: book.remove_contract(rnd.choice([*book.contracts, ""])),
+                lambda: book.save_card(
+                    {
+                        "id": rnd.choice([*book.cards, ""]),
+                        "name": "Imerco",
+                        "left": rnd.choice([None, 0, 500]),
+                        "until": rnd.choice([None, "2027-02-01"]),
+                        "code": "a",
+                    }
+                ),
+                lambda: book.spend(rnd.choice([*book.cards, ""]), rnd.choice([None, 99.95])),
+                lambda: book.remove_card(rnd.choice([*book.cards, ""])),
+                lambda: (book.roll(today), book.paper_news(today)),
             ]
         )()
 

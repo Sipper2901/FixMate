@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import calendar
-import math
 import re
 import uuid
 from collections.abc import Iterable, Mapping
@@ -12,10 +10,15 @@ from datetime import date, timedelta
 from typing import Any
 
 from .cover import CLAIMS, PRIVATE, estimate
+from .fields import THING_ID, BookError, add, new_id
+from .fields import day as _day
+from .fields import number as _number
+from .fields import phone as _phone
+from .fields import text as _text
+from .papers import Papers
 
 MAX_LOOSE = 20  # kvitteringer, der er sendt, men endnu ikke sat på en ting
 MAX_THINGS, MAX_TASKS, MAX_HISTORY, MAX_FILES = 1000, 2000, 100, 10
-THING_ID = re.compile(r"^[0-9a-f]{12}$")
 FILE_ID = re.compile(r"^[0-9a-f]{32}$")
 FILE_TYPES = ("image/jpeg", "image/png", "image/webp", "application/pdf")
 REMIND_EVERY = 7  # dage mellem beskeder om den samme opgave
@@ -23,7 +26,6 @@ WARRANTY_NOTICE = 30  # dage før garantien udløber
 RETURN_NOTICE = 3  # dage før den sidste dag, den kan sendes retur
 MAX_PARTS = 30  # reservedele på en ting
 MAX_CRAFTS = 100  # håndværkere
-PHONE = re.compile(r"^\+?[\d ()./-]{3,30}$")
 MAX_PICS = 8  # før- og efterbilleder til én gang
 PIC_ROWS = 20  # de seneste gange, hvor billederne bliver gemt
 UNITS = ("days", "weeks", "months", "years")
@@ -41,54 +43,6 @@ LATER_FIELDS: dict[str, Any] = {
     "count": "", "count_name": "", "per": None, "from": None, "used": None, "ref": "",
     "shopped": False, "pics": [], "craft": "",
 }  # fmt: skip
-
-
-class BookError(ValueError):
-    """Noget er ikke skrevet rigtigt. Teksten er en nøgle, skærmen oversætter."""
-
-
-def new_id() -> str:
-    return uuid.uuid4().hex[:12]
-
-
-def add(day: date, n: int, unit: str) -> date:
-    """Dagen n enheder senere. 31. januar plus en måned er den sidste dag i februar."""
-    if unit in ("days", "weeks"):
-        return day + timedelta(days=n * (7 if unit == "weeks" else 1))
-    months = day.month - 1 + n * (12 if unit == "years" else 1)
-    year, month = day.year + months // 12, months % 12 + 1
-    return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
-
-
-def _text(value: Any, size: int = 80, need: bool = False) -> str:
-    text = " ".join(str(value or "").split())[:size].strip()
-    if need and not text:
-        raise BookError("name")
-    return text
-
-
-def _day(value: Any) -> str | None:
-    if value in (None, ""):
-        return None
-    try:
-        day = date.fromisoformat(str(value))
-    except ValueError as err:
-        raise BookError("date") from err
-    if not 1950 <= day.year <= 2200:
-        raise BookError("date")
-    return day.isoformat()
-
-
-def _number(value: Any, top: float, low: float = 0) -> float | None:
-    if value in (None, ""):
-        return None
-    try:
-        number = float(str(value).replace(",", "."))
-    except ValueError as err:
-        raise BookError("number") from err
-    if not math.isfinite(number) or not low <= number <= top:
-        raise BookError("number")
-    return round(number, 2)
 
 
 def _months(value: Any) -> int | None:
@@ -128,9 +82,7 @@ def _part(raw: Mapping[str, Any]) -> dict[str, str]:
 
 def _craft(raw: Mapping[str, Any]) -> dict[str, str]:
     """En håndværker: navnet, faget, nummeret og mailen."""
-    phone, mail = _text(raw.get("phone"), 40), _text(raw.get("mail"), 120)
-    if phone and (not PHONE.match(phone) or sum(c.isdigit() for c in phone) < 3):
-        raise BookError("phone")
+    phone, mail = _phone(raw.get("phone")), _text(raw.get("mail"), 120)
     if mail and not re.match(r"^[^\s@<>?&]+@[^\s@<>?&]+$", mail):
         raise BookError("mail")
     if not phone and not mail:
@@ -199,7 +151,7 @@ def used_files(data: Mapping[str, Any]) -> set[str]:
     return files | {p["id"] for t in data["tasks"].values() for p in shots(t)}
 
 
-class Book:
+class Book(Papers):
     """Al data som almindelige ordbøger, så den kan gemmes direkte."""
 
     def __init__(self, data: Mapping[str, Any] | None = None, home: str = "DK") -> None:
@@ -209,6 +161,7 @@ class Book:
         self.tasks: dict[str, dict[str, Any]] = data.get("tasks") or {}
         self.loose: dict[str, dict[str, Any]] = data.get("loose") or {}
         self.crafts: dict[str, dict[str, str]] = data.get("crafts") or {}
+        self.load_papers(data)
         self.settings: dict[str, Any] = {**SETTINGS, **(data.get("settings") or {})}
         for thing in self.things.values():
             if "claims" not in thing:  # fra 0.1.0, hvor garanti og reklamation var ét felt
@@ -230,6 +183,8 @@ class Book:
             "tasks": self.tasks,
             "loose": self.loose,
             "crafts": self.crafts,
+            "contracts": self.contracts,
+            "cards": self.cards,
             "settings": self.settings,
         }
 
@@ -496,6 +451,7 @@ class Book:
                 if not THING_ID.match(key) or len(book.crafts) >= MAX_CRAFTS:
                     raise BookError("backup")
                 book.crafts[key] = _craft(craft)
+            book.restore_papers(raw)
             for key, task in raw.tasks.items():
                 if not THING_ID.match(key):
                     raise BookError("backup")
@@ -531,6 +487,7 @@ class Book:
             raise BookError("full")
         if len(self.crafts) + len(crafts) > MAX_CRAFTS:
             raise BookError("full")
+        self.add_papers(other)
         self.crafts = {**self.crafts, **crafts}
         self.things = {**self.things, **things}
         self.tasks = {**self.tasks, **tasks}
@@ -956,6 +913,7 @@ class Book:
             "crafts": sorted(crafts, key=lambda c: (c["trade"].casefold(), c["name"].casefold())),
             "things": sorted(things, key=lambda t: t["name"].casefold()),
             "tasks": sorted(tasks, key=lambda t: (t["due"] or "9999", t["title"].casefold())),
+            **self.public_papers(today),
             "settings": self.settings,
             "spent": self.spent(today.year),
             "today": today.isoformat(),
