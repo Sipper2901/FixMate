@@ -485,7 +485,7 @@ class Book:
                 row["warned"] = [w for w in ("claims", "warranty") if w in thing["warned"]]
                 row["back_told"] = bool(thing["back_told"])
                 row["past"] = {
-                    k: _number(v, 1e9) or 0
+                    k: _number(v, 1e12) or 0
                     for k, v in dict(thing["past"]).items()
                     if THING_ID.match(k)
                 }
