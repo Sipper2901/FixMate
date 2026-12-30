@@ -33,6 +33,7 @@ from .const import (
     DONE,
     EVENT_DONE,
     FILES,
+    HOME,
     LATER,
     PANEL_URL,
     SIGNAL,
@@ -71,6 +72,14 @@ SAY = {
     "back_week": ("Sidste returdag: {thing}", "Last return day: {thing}"),
     "warranty_week": ("Garantien på {thing} udløber", "The warranty on {thing} ends"),
     "claims_week": ("Reklamationen på {thing} udløber", "Your right to claim on {thing} ends"),
+    "lent": ("Få {thing} hjem igen", "Get {thing} back"),
+    "lent_text": (
+        "{to} har lånt den. Den skulle være tilbage {day}.",
+        "{to} borrowed it. It was due back {day}.",
+    ),
+    "lent_week": ("{thing} skal hjem fra {to}", "{thing} is due back from {to}"),
+    "home": ("Den er kommet tilbage", "It is back"),
+    "call": ("Ring til {name}", "Call {name}"),
     "guess": (" (skøn)", " (estimate)"),
     "covered": (
         "Du kan stadig reklamere indtil {day}. Find kvitteringen frem.",
@@ -99,6 +108,8 @@ SAY = {
         "You can claim faults on {thing} until {day}.",
     ),
     "v_over": ("{thing} er ikke dækket mere.", "{thing} is no longer covered."),
+    "v_lent": ("{to} har lånt {thing}.", "{to} has borrowed {thing}."),
+    "v_not_lent": ("{thing} er ikke lånt ud.", "{thing} is not lent out."),
     "v_unknown": (
         "Jeg ved ikke, hvornår {thing} er købt.",
         "I don't know when {thing} was bought.",
@@ -112,6 +123,10 @@ SENTENCES = {
     "due": [
         "hvad (skal|trænger til at) (vedligeholdes|blive vedligeholdt|fikses)",
         "what needs (maintenance|fixing)",
+    ],
+    "lent": [
+        "hvem har lånt {thing}",
+        "who (borrowed|has borrowed|has) [the|my] {thing}",
     ],
     "cover": [
         "er der [stadig] garanti på {thing}",
@@ -139,6 +154,11 @@ def file_type(data: bytes) -> str | None:
     return next((mime for start, mime in MAGIC.items() if data.startswith(start)), None)
 
 
+def dial(phone: str) -> str:
+    """Kun det, en telefon kan ringe til."""
+    return ("+" if phone.startswith("+") else "") + re.sub(r"\D", "", phone)
+
+
 class FixMate:
     def __init__(self, hass: HomeAssistant, entry: FixMateEntry) -> None:
         self.hass = hass
@@ -146,7 +166,7 @@ class FixMate:
         self.book = Book()
         self.store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self.folder = Path(hass.config.path(FILES))
-        self.regrets = Undo(lambda: self.book, ("things", "tasks"))
+        self.regrets = Undo(lambda: self.book, ("things", "tasks", "crafts"))
         self._hidden: dict[str, CALLBACK_TYPE] = {}  # filer, der snart bliver slettet
         self._import: tuple[Path, datetime] | None = None  # en backup, der er set, men ikke valgt
         self._watched: set[str] = set()
@@ -248,7 +268,23 @@ class FixMate:
                     "devices": [thing["device"]] if thing.get("device") else [],
                 }
             )
+        for key in self.book.overdue(self.today):
+            thing = self.book.things[key]
+            rows.append(
+                {
+                    "id": f"lent-{key}",
+                    "icon": "🤝",
+                    "text": self.say("lent", thing=thing["name"]),
+                    "note": self._lent_text(thing["lent"]),
+                    "level": "today",
+                    "url": f"/{PANEL_URL}?thing={key}",
+                }
+            )
         return rows
+
+    def _lent_text(self, lent: dict[str, Any]) -> str:
+        day = f"{date.fromisoformat(lent['back']):%d.%m.%Y}"
+        return self.say("lent_text", to=lent["to"], day=day)
 
     def find(self) -> list[dict[str, Any]]:
         """Alt, man kan søge i fra ✨-menuen."""
@@ -256,7 +292,8 @@ class FixMate:
         for key, thing in self.book.things.items():
             to = {"url": f"/{PANEL_URL}?thing={key}"}
             about = " ".join(x for x in (thing["brand"], thing["model"]) if x)
-            words = " ".join(x for x in (thing["serial"], thing["shop"], thing["note"]) if x)
+            lent = thing["lent"]["to"] if thing["lent"] else ""
+            words = " ".join(x for x in (thing["serial"], thing["shop"], thing["note"], lent) if x)
             rows.append({"icon": "🧰", "text": thing["name"], "note": about, "words": words, **to})
             rows += [{"icon": "🔩", "text": part_text(p), "note": thing["name"], **to}
                      for p in thing["parts"]]  # fmt: skip
@@ -266,6 +303,10 @@ class FixMate:
             to = f"?thing={task['thing']}" if task["thing"] in self.book.things else ""
             rows.append({"icon": "🔧", "text": self.book.title(key), "note": task["needs"],
                          "words": task["note"], "url": f"/{PANEL_URL}{to}"})  # fmt: skip
+        for craft in self.book.crafts.values():
+            about = " · ".join(x for x in (craft["trade"], craft["phone"]) if x)
+            rows.append({"icon": "👷", "text": craft["name"], "note": about,
+                         "words": craft["note"], "url": f"/{PANEL_URL}?crafts=1"})  # fmt: skip
         return rows
 
     def week(self) -> list[dict[str, Any]]:
@@ -281,6 +322,10 @@ class FixMate:
                     icon = {"claims": "⚖️", "warranty": "🛡️"}.get(what, "↩️")
                     text = self.say(f"{what}_week", thing=thing["name"])
                     rows.append({"icon": icon, "text": text, "day": end.isoformat()})
+            lent = thing["lent"]
+            if lent and lent["back"] and lent["back"] <= last.isoformat():
+                text = self.say("lent_week", thing=thing["name"], to=lent["to"])
+                rows.append({"icon": "🤝", "text": text, "day": lent["back"]})
         return rows
 
     def for_saved(self) -> list[dict[str, Any]]:
@@ -421,6 +466,9 @@ class FixMate:
             name = thing["name"].casefold()
             if not wanted or not (wanted in name or wanted.startswith(name)):
                 continue
+            if what == "lent":
+                to = thing["lent"]["to"] if thing["lent"] else ""
+                return self.say("v_lent" if to else "v_not_lent", to=to, thing=thing["name"])
             if not thing["bought"]:
                 return self.say("v_unknown", thing=thing["name"])
             ends = self.book.ends(key)
@@ -638,6 +686,13 @@ class FixMate:
             day = f"{date.fromisoformat(thing['back']):%d.%m.%Y}"
             text = self.say("back_text", day=day)
             ends.append((self.say("back", thing=thing["name"]), text, f"fixmate-back-{key}"))
+        lent = self.book.ask_back(self.today)
+        home = []
+        for key in lent:
+            thing = self.book.things[key]
+            title, text = self.say("lent", thing=thing["name"]), self._lent_text(thing["lent"])
+            actions = [{"action": HOME + key, "title": self.say("home")}]
+            home.append((title, text, f"fixmate-lent-{key}", actions))
         if len(tasks) > SINGLE:
             names = "\n".join(f"• {self.book.title(k)}" for k in tasks[:10])
             await self._push(self.say("many", n=len(tasks)), names, "fixmate")
@@ -648,14 +703,18 @@ class FixMate:
                     {"action": DONE + key, "title": self.say("done")},
                     {"action": LATER + key, "title": self.say("later")},
                 ]
+                craft = self.book.crafts.get(self.book.tasks[key]["craft"])
+                if craft and craft["phone"]:
+                    call = {"action": "URI", "uri": f"tel:{dial(craft['phone'])}"}
+                    actions.append({**call, "title": self.say("call", name=craft["name"])})
                 title = self.say("due", title=self.book.title(key))
                 note = self.book.tasks[key]["note"] or self.book.wants(key) or "FixMate"
                 rows.append((title, note, f"fixmate-{key}", actions))
             for row in rows:
                 await self._push(*row)
-        for row in ends:
+        for row in (*ends, *home):
             await self._push(*row)
-        if tasks or ending or back:
+        if tasks or ending or back or lent:
             await self.changed()
 
     async def test(self) -> int:
@@ -698,6 +757,10 @@ class FixMate:
 
     async def _pressed(self, event: Event) -> None:
         action = str(event.data.get("action") or "")
+        if action.startswith(HOME) and (key := action.removeprefix(HOME)) in self.book.things:
+            if self.book.things[key]["lent"]:
+                await self.home(key)
+            return
         for start, act in ((DONE, self.done), (LATER, self.later)):
             key = action.removeprefix(start)
             # Trykket kan komme fra en gammel besked, så opgaven skal stadig vente
@@ -723,6 +786,12 @@ class FixMate:
         await self.changed()
         if told:
             await self._clear(key)
+
+    async def home(self, key: str) -> None:
+        """Det udlånte er kommet tilbage."""
+        self.book.home_again(key)
+        await self.changed()
+        await self._clear(f"lent-{key}")
 
     async def shop(self, text: str, quiet: bool = False) -> bool:
         """Sæt varen på den valgte liste eller på MenuMates."""

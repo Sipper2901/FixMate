@@ -12,7 +12,10 @@
 
 - 🧰 **Everything in your home in one place.** Add it yourself, or tick the devices Home Assistant already knows and add them all at once.
 - 💡 **Suggested tasks** for 21 kinds of things, such as cooker hoods, smoke alarms, washing machines, heat pumps, cars and 3D printers.
-- 🔩 **Spare parts.** Note which parts a thing uses, how many are left and where they are. When few are left, one tap puts them on the shopping list.
+- 🔩 **Spare parts.** Note which parts a thing uses, with part number and a link to the shop. Then one tap puts them on the shopping list.
+- 🤝 **Lent out.** Write who borrowed the drill and when it is due back. You are told that day, and again after a week. You can also ask Assist: *Who has borrowed the drill?*
+- 👷 **Tradespeople.** Save the plumber and the electrician with number and email, and choose them on a task. Then you call straight from the task or from the message on your phone.
+- ✍️ **Write to the shop.** When something breaks, FixMate drafts a letter in Danish or English with purchase date, model, serial number and the fault. You edit it and send it yourself.
 - ↩️ **Returns.** Enter the last day to send a thing back, and you are told before it is too late.
 - 🔔 **A message on your phone** when a task is due, and again after a week. Tap *Done* or *In a week* in the message.
 - 🏷️ **A label on the thing.** Print a QR code or use an NFC tag. Scan it, and the thing opens with its manual and tasks. On iPhone it arrives as a message you tap.

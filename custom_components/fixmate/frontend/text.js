@@ -43,6 +43,13 @@ export const TEXT = {
   nfcHint: ["Skriv dette link på et tomt NFC-mærke, fx med Home Assistants app eller en NFC-app.", "Write this link to an empty NFC tag, for example with the Home Assistant app or an NFC app."], nfcOwn: ["Eller brug et mærke, du allerede har i Home Assistant", "Or use a tag you already have in Home Assistant"],
   before: ["Før", "Before"], after: ["Efter", "After"], beforeAfter: ["Før og efter", "Before and after"], takePic: ["Billede", "Picture"], noPic: ["Intet billede", "No picture"], picHint: ["Valgfrit. Billederne bliver gemt med det samme, så du kan tage det første, før du går i gang.", "Optional. Pictures are saved right away, so you can take the first one before you start."],
   lifetime: ["Har i alt kostet {all}, heraf {fix} til service", "Has cost {all} in total, of which {fix} was service"], upkeep: ["Service har i alt kostet {fix}", "Service has cost {fix} in total"], perYear: ["{n} om året", "{n} per year"],
+  lend: ["Lån ud", "Lend"], lendEdit: ["Ret udlån", "Edit loan"], lentTo: ["Hvem har lånt den?", "Who has borrowed it?"], lentBack: ["Skal være tilbage den", "Due back on"], lendHint: ["Du får besked den dag, den skal være tilbage. Uden en dato får du ingen besked.", "You're told on the day it is due back. Without a date you get no message."],
+  lentOut: ["Lånt ud", "Lent out"], lentOutTo: ["Lånt ud til {to} den {day}", "Lent to {to} on {day}"], dueBack: ["skal være tilbage {when}", "due back {when}"], isHome: ["Er kommet tilbage", "Is back"], f_lent: ["Lånt ud", "Lent out"],
+  crafts: ["Håndværkere", "Tradespeople"], craft: ["Håndværker", "Tradesperson"], addCraft: ["Tilføj håndværker", "Add tradesperson"], editCraft: ["Ret håndværker", "Edit tradesperson"], noCraft: ["Ingen", "None"], noCrafts: ["Gem VVS'eren, elektrikeren og de andre her. Vælg dem på en opgave, så kan du ringe direkte fra den.", "Save the plumber, the electrician and others here. Choose them on a task to call straight from it."], craftName: ["Navn eller firma", "Name or company"], trade: ["Fag, fx VVS", "Trade, e.g. plumber"], phone: ["Telefon", "Phone"], mail: ["Mail", "Email"], callUp: ["Ring", "Call"], write: ["Skriv", "Write"],
+  trades: ["VVS,Elektriker,Tømrer,Murer,Maler,Tagdækker,Skorstensfejer,Mekaniker,Hvidevareservice,Låsesmed,Gartner", "Plumber,Electrician,Carpenter,Bricklayer,Painter,Roofer,Chimney sweep,Mechanic,Appliance repair,Locksmith,Gardener"],
+  complain: ["Skriv til butikken", "Write to the shop"], fault: ["Hvad er der galt?", "What is wrong?"], found: ["Hvornår så du fejlen?", "When did you notice it?"], want: ["Hvad vil du have?", "What do you want?"], w_repair: ["Den skal repareres", "Have it repaired"], w_swap: ["Den skal byttes", "Have it replaced"], w_money: ["Pengene tilbage", "My money back"], w_ask: ["Butikken må foreslå noget", "The shop may suggest something"], letterIn: ["Sprog i brevet", "Language of the letter"], letter: ["Udkast, som du kan rette i", "Draft you can edit"], copyText: ["Kopiér", "Copy"], copied: ["Kopieret", "Copied"], noCopy: ["Kunne ikke kopiere. Markér teksten selv.", "Couldn't copy. Select the text yourself."], sendMail: ["Åbn i mail", "Open in mail"],
+  complainHint: ["Vedhæft selv kvitteringen og gerne et billede af fejlen. Skriv hurtigt, efter du har set fejlen. FixMate sender ikke noget selv.", "Attach the receipt yourself, and a picture of the fault if you can. Write soon after you notice it. FixMate doesn't send anything."], follow: ["Mind mig om det om 14 dage", "Remind me in 14 days"], followTask: ["Har {shop} svaret om fejlen?", "Has {shop} answered about the fault?"], theShop: ["butikken", "the shop"], followed: ["Der er lavet en opgave", "A task has been added"],
+  e_phone: ["Skriv et telefonnummer eller en mail", "Enter a phone number or an email"], e_mail: ["Mailen er ikke skrevet rigtigt", "The email address isn't valid"],
   savedCost: ["Dækket af garantien? Skriv, hvad det ellers havde kostet", "Covered by the warranty? Enter what it would have cost"],
   voice: ["Stemmestyring", "Voice control"], voiceHint: ["Sig til Assist: Filteret er skiftet. Er der garanti på vaskemaskinen?", "Tell Assist: I've changed the filter. Is the washing machine under warranty?"],
   e_question: ["Skriv et spørgsmål", "Enter a question"], e_answer: ["AI'en svarede ikke. Prøv igen.", "The AI didn't answer. Try again."],
@@ -94,8 +101,32 @@ export function guessKind(...texts) {
 }
 export const COUNTRIES = "DK SE NO FI IS DE NL BE LU FR AT CH ES PT IT GB IE PL CZ SK SI HU EE LV LT RO BG HR GR CY MT US CN HK JP KR CA AU".split(" ");
 
-export const say = (lang, key, values = {}) => Object.entries(values).reduce((s, [k, v]) => s.replace(`{${k}}`, v), TEXT[key][lang]);
+export const say = (lang, key, values = {}) => Object.entries(values).reduce((s, [k, v]) => s.replace(`{${k}}`, () => v), TEXT[key][lang]);
 export const every = (lang, n, unit) => (n === 1 ? `${UNITS[unit][lang + 2]}` : `${n} ${UNITS[unit][lang]}`);
+
+/** Et link, telefonen kan ringe op fra. */
+export const tel = (phone) => `tel:${phone.trim().startsWith("+") ? "+" : ""}${phone.replace(/\D/g, "")}`;
+
+/** Et udkast til butikken om en fejl. Hver tekst er [dansk, engelsk]. */
+export function complaint(lang, thing, { fault, found, day, want, user }) {
+  const pick = (...pair) => pair[lang];
+  const what = [thing.brand, thing.model].filter(Boolean).join(" ");
+  const about = what && what !== thing.name ? `${thing.name} (${what})` : thing.name;
+  const covered = (kind) => (thing.left[kind] ?? -1) >= 0;
+  const why = covered("claims") ? pick("Jeg reklamerer derfor over fejlen", "I am therefore making a claim for this fault") : covered("warranty") ? pick("Den er stadig dækket af garantien", "It is still under warranty") : pick("Jeg håber, I kan hjælpe", "I hope you can help");
+  const ask = { repair: ["og vil gerne have den repareret", "and would like it repaired"], swap: ["og vil gerne have den byttet til en ny", "and would like it replaced"], money: ["og vil gerne have pengene tilbage", "and would like my money back"] }[want] || ["og vil gerne høre, hvad I foreslår", "and would like to hear what you suggest"];
+  return {
+    subject: pick(`Fejl på ${about}`, `Fault with ${about}`),
+    body: [
+      `${pick("Hej", "Hello")}${thing.shop ? ` ${thing.shop}` : ""}`,
+      [day ? pick(`Jeg har købt ${about} hos jer den ${day}.`, `I bought ${about} from you on ${day}.`) : pick(`Jeg har købt ${about} hos jer.`, `I bought ${about} from you.`), thing.serial && pick(`Serienummeret er ${thing.serial}.`, `The serial number is ${thing.serial}.`)].filter(Boolean).join(" "),
+      `${found ? pick(`Den ${found} opdagede jeg denne fejl:`, `On ${found} I noticed this fault:`) : pick("Der er denne fejl:", "It has this fault:")}\n${fault || "…"}`,
+      `${why} ${ask[lang]}.`,
+      pick("Skriv gerne, hvad der skal ske nu.", "Please let me know what happens next."),
+      `${pick("Venlig hilsen", "Kind regards")}${user ? `\n${user}` : ""}`,
+    ].join("\n\n"),
+  };
+}
 
 /** "om 3 dage", "i dag" eller "2 dage for sent" */
 export function when(lang, days) {

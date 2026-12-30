@@ -271,6 +271,26 @@ async def _shop(mate: FixMate, data: dict[str, Any]) -> None:
     await mate.changed()
 
 
+async def _lend(mate: FixMate, data: dict[str, Any]) -> None:
+    mate.book.lend(str(data["id"]), data.get("to"), data.get("back"), mate.today)
+    await mate.changed()
+
+
+async def _home(mate: FixMate, data: dict[str, Any]) -> None:
+    await mate.home(str(data["id"]))
+
+
+async def _craft(mate: FixMate, data: dict[str, Any]) -> Any:
+    key = mate.book.save_craft(data["craft"])
+    await mate.changed()
+    return {"id": key}
+
+
+async def _remove_craft(mate: FixMate, data: dict[str, Any]) -> None:
+    mate.book.remove_craft(str(data["id"]))
+    await mate.changed()
+
+
 ACTIONS: dict[str, Action] = {
     "thing": _thing,
     "remove_thing": _remove_thing,
@@ -293,6 +313,10 @@ ACTIONS: dict[str, Action] = {
     "settings": _settings,
     "test": _test,
     "shop": _shop,
+    "lend": _lend,
+    "home": _home,
+    "craft": _craft,
+    "remove_craft": _remove_craft,
     "part": _part,
     "remove_part": _remove_part,
     "shop_part": _shop_part,

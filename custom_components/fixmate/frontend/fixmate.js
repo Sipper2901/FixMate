@@ -2,7 +2,7 @@
 import { dress, follow, lookCss, lookTitle, openLook, wear } from "./look.js";
 import { hubTitle, offerUndo, openHub } from "./hub.js";
 import { qrSvg } from "./qr.js";
-import { COUNTRIES, KINDS, TEXT, UNITS, every, guessKind, say, when } from "./text.js";
+import { COUNTRIES, KINDS, TEXT, UNITS, complaint, every, guessKind, say, tel, when } from "./text.js";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const CSS = `
@@ -37,6 +37,7 @@ small, .sub { color: var(--secondary-text-color); font-size: .85rem; }
 .btn { min-height: 44px; padding: 8px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }
 .btn.go { background: var(--fm); border-color: var(--fm); color: var(--on, #fff); font-weight: 600; }
 .btn.bad { color: color-mix(in srgb, #b3261e 62%, var(--primary-text-color, #222)); }
+a.btn { display: inline-flex; align-items: center; color: inherit; text-decoration: none; }
 .btn:disabled { opacity: .5; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
@@ -78,7 +79,8 @@ label.check input { width: 22px; min-height: 22px; margin: 0; flex: none; }
 summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; margin-top: 8px; }
 summary::before { content: "▸"; margin-right: 8px; }
 details[open] > summary::before { content: "▾"; }
-.toast { position: fixed; left: 50%; bottom: 88px; transform: translateX(-50%); padding: 12px 18px; border-radius: 12px; background: #222; color: #fff; z-index: 9; max-width: 90vw; }
+#toast { position: fixed; inset: auto; left: 50%; bottom: 88px; transform: translateX(-50%); margin: 0; padding: 12px 18px; border: 0; border-radius: 12px; background: #222; color: #fff; z-index: 9; max-width: 90vw; width: max-content; }
+#toast:empty { display: none; }
 ha-card { padding: 14px; }
 ha-card .row { border: 0; padding: 8px 0; margin: 0; border-radius: 0; }
 `;
@@ -107,7 +109,7 @@ class Base extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${CSS}${lookCss("--fm")}</style><div id="main"></div><dialog></dialog><div id="toast" role="status"></div>`;
+    this.shadowRoot.innerHTML = `<style>${CSS}${lookCss("--fm")}</style><div id="main"></div><dialog></dialog><div id="toast" role="status" popover="manual"></div>`;
     this.main = this.shadowRoot.getElementById("main");
     this.dialog = this.shadowRoot.querySelector("dialog");
     this.shadowRoot.addEventListener("click", (e) => {
@@ -198,12 +200,16 @@ class Base extends HTMLElement {
 
   toast(text) {
     const el = this.shadowRoot.getElementById("toast");
-    el.className = "toast";
+    if (el.showPopover) {
+      // Øverst, også over et åbent vindue
+      if (el.matches(":popover-open")) el.hidePopover();
+      el.showPopover();
+    }
     el.textContent = text;
     clearTimeout(this.toasting);
     this.toasting = setTimeout(() => {
-      el.className = "";
       el.textContent = "";
+      if (el.hidePopover && el.matches(":popover-open")) el.hidePopover();
     }, 3500);
   }
 
@@ -270,11 +276,22 @@ class Base extends HTMLElement {
     return KINDS[thing ? thing.kind : "other"][0];
   }
 
+  /** Ring til den håndværker, der står på opgaven. */
+  call(craft) {
+    if (!craft) return "";
+    const name = `${craft.name}${craft.trade ? ` (${craft.trade})` : ""}`;
+    return craft.phone ? `<a class="btn" href="${esc(tel(craft.phone))}" aria-label="${this.t("callUp")}: ${esc(name)}">📞 ${this.t("callUp")}</a>` : `<a class="btn" href="mailto:${esc(craft.mail)}" aria-label="${this.t("write")}: ${esc(name)}">✉️ ${this.t("write")}</a>`;
+  }
+
+  craft(id) {
+    return this.data.crafts.find((c) => c.id === id);
+  }
+
   row(task) {
     const late = task.days !== null && task.days < 0;
     const sub = task.days === null ? this.t("bySensor") : `${esc(when(this.lang, task.days))} · ${esc(this.day(task.due))}`;
     return `<div class="row ${late ? "late" : ""}"><span class="ico" aria-hidden="true">${this.icon(task)}</span>
-      <button class="link t" data-act="${task.thing ? "thing" : "edit-task"}" data-id="${esc(task.thing || task.id)}"><b>${esc(task.title)}</b><small>${sub}</small></button>
+      <button class="link t" data-act="${task.thing ? "thing" : "edit-task"}" data-id="${esc(task.thing || task.id)}"><b>${esc(task.title)}</b><small>${sub}</small></button>${this.call(this.craft(task.craft))}
       ${task.days !== null && task.days <= 0 ? `<button class="btn" data-act="later" data-id="${esc(task.id)}">${this.t("later")}</button>` : ""}
       <button class="btn go" data-act="done" data-id="${esc(task.id)}">${this.t("done")}</button></div>`;
   }
@@ -359,7 +376,7 @@ class Base extends HTMLElement {
     this.open(`${this.head(esc(task.title))}<form>
       <label>${this.t("doneTitle")}<input type="date" name="day" value="${today}" max="${today}" required></label>
       <label>${this.t("cost")}<input name="cost" inputmode="decimal"></label>
-      <label>${this.t("who")}<input name="note" maxlength="300"></label>
+      <label>${this.t("who")}<input name="note" maxlength="300" value="${esc((this.craft(task.craft) || {}).name)}"></label>
       ${this.covered(task) ? `<label>🛡️ ${this.t("savedCost")}<input name="saved" inputmode="decimal"></label>` : ""}
       <div id="pics"></div><small>${this.t("picHint")}</small>
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("done")}</button></div></form>`, () => this.drawPics(id));
@@ -382,10 +399,11 @@ class FixMatePanel extends Base {
   /** Et link som /fixmate?thing=… åbner tingen, fx fra RoomMate. */
   follow() {
     const ask = this.data && location.pathname.startsWith("/fixmate") && new URLSearchParams(location.search);
-    if (!ask || !["thing", "new", "receipt"].some((x) => ask.has(x))) return;
+    if (!ask || !["thing", "new", "receipt", "crafts"].some((x) => ask.has(x))) return;
     history.replaceState(history.state, "", location.pathname);
     const id = ask.get("thing");
     if (ask.get("receipt")) setTimeout(() => this.readReceipt(ask.get("receipt")));
+    else if (ask.has("crafts")) setTimeout(() => this.crafts());
     else if (id) this.thing(id) && setTimeout(() => this.sheet(id));
     else {
       // En pakke fra PostMate er en ny ting
@@ -431,11 +449,13 @@ class FixMatePanel extends Base {
     const soon = open.filter((t) => t.days > 0 && t.days <= 30);
     const ending = things.flatMap((t) => ["claims", "warranty", "back"].map((what) => ({ t, what, left: t.left[what], day: t.ends[what] })))
       .filter((x) => x.left !== null && x.left >= 0 && x.left <= (x.what === "back" ? 14 : 90)).sort((a, b) => a.left - b.left);
+    const lent = things.filter((t) => t.lent).sort((a, b) => (a.lent.back || "9999").localeCompare(b.lent.back || "9999"));
     return `<div class="stats"><div class="stat"><b>${things.length}</b><small>${this.t("count")}</small></div><div class="stat"><b>${now.length}</b><small>${this.t("waiting")}</small></div><div class="stat"><b>${esc(this.money(spent))}</b><small>${this.t("spent")}</small></div></div>
       <h2>${this.t("now")}</h2>${now.map((t) => this.row(t)).join("") || `<div class="empty">✅ ${this.t("allGood")}</div>`}
       ${soon.length ? `<h2>${this.t("soon")}</h2>${soon.map((t) => this.row(t)).join("")}` : ""}
+      ${lent.length ? `<h2>${this.t("lentOut")}</h2>${lent.map((t) => this.lentRow(t, true)).join("")}` : ""}
       ${ending.length ? `<h2>${this.t("warranties")}</h2>${ending.map((x) => `<div class="row"><span class="ico">${{ claims: "⚖️", back: "↩️" }[x.what] || "🛡️"}</span><button class="link t" data-act="thing" data-id="${esc(x.t.id)}"><b>${esc(x.t.name)}</b><small>${this.t(x.what)} · ${esc(when(this.lang, x.left))} · ${esc(this.day(x.day))}</small></button></div>`).join("")}` : ""}
-      <div class="acts"><button class="btn go" data-act="new-thing">＋ ${this.t("addThing")}</button><button class="btn" data-act="receipt">🧾 ${this.t("receipt")}</button><button class="btn" data-act="devices">${this.t("fromHa")}</button><button class="btn" data-act="new-task">＋ ${this.t("addTask")}</button></div>`;
+      <div class="acts"><button class="btn go" data-act="new-thing">＋ ${this.t("addThing")}</button><button class="btn" data-act="receipt">🧾 ${this.t("receipt")}</button><button class="btn" data-act="devices">${this.t("fromHa")}</button><button class="btn" data-act="crafts">👷 ${this.t("crafts")}</button><button class="btn" data-act="new-task">＋ ${this.t("addTask")}</button></div>`;
   }
 
   area(id) {
@@ -445,16 +465,16 @@ class FixMatePanel extends Base {
 
   list() {
     return `<input class="search" type="search" placeholder="${this.t("search")}" aria-label="${this.t("search")}" value="${esc(this.query || "")}">
-      <div class="chips">${["all", "nodate", "nofile", "covered"].map((k) => `<button class="${this.filter === k ? "on" : ""}" data-act="filter" data-id="${k}" aria-pressed="${this.filter === k}">${this.t(`f_${k}`)}</button>`).join("")}</div>
+      <div class="chips">${["all", "nodate", "nofile", "covered", "lent"].map((k) => `<button class="${this.filter === k ? "on" : ""}" data-act="filter" data-id="${k}" aria-pressed="${this.filter === k}">${this.t(`f_${k}`)}</button>`).join("")}</div>
       <div id="list">${this.tiles()}</div>
-      <div class="acts"><button class="btn go" data-act="new-thing">＋ ${this.t("addThing")}</button><button class="btn" data-act="receipt">🧾 ${this.t("receipt")}</button><button class="btn" data-act="devices">${this.t("fromHa")}</button>${this.data.things.length ? `<button class="btn" data-act="labels">🏷️ ${this.t("printAll")}</button>` : ""}</div>`;
+      <div class="acts"><button class="btn go" data-act="new-thing">＋ ${this.t("addThing")}</button><button class="btn" data-act="receipt">🧾 ${this.t("receipt")}</button><button class="btn" data-act="devices">${this.t("fromHa")}</button><button class="btn" data-act="crafts">👷 ${this.t("crafts")}</button>${this.data.things.length ? `<button class="btn" data-act="labels">🏷️ ${this.t("printAll")}</button>` : ""}</div>`;
   }
 
   tiles() {
     const words = (this.query || "").toLowerCase().split(/\s+/).filter(Boolean);
-    const keep = { all: () => true, nodate: (t) => !t.bought, nofile: (t) => !t.files.length, covered: (t) => Math.max(t.left.claims ?? -1, t.left.warranty ?? -1) >= 0 }[this.filter];
+    const keep = { all: () => true, nodate: (t) => !t.bought, nofile: (t) => !t.files.length, covered: (t) => Math.max(t.left.claims ?? -1, t.left.warranty ?? -1) >= 0, lent: (t) => !!t.lent }[this.filter];
     const rows = this.data.things.filter(keep).filter((t) => {
-      const text = [t.name, t.brand, t.model, t.serial, t.shop, t.note, this.area(t.area), KINDS[t.kind][1 + this.lang]].join(" ").toLowerCase();
+      const text = [t.name, t.brand, t.model, t.serial, t.shop, t.note, t.lent ? t.lent.to : "", this.area(t.area), KINDS[t.kind][1 + this.lang]].join(" ").toLowerCase();
       return words.every((w) => text.includes(w));
     });
     this.shown = rows.map((t) => t.id);
@@ -466,7 +486,7 @@ class FixMatePanel extends Base {
     }
     return [...rooms].sort(([a], [b]) => a.localeCompare(b)).map(([room, list]) => `<h2>${esc(room)}</h2><div class="tiles">${list.map((t) => {
       const next = this.data.tasks.find((x) => x.thing === t.id && x.days !== null);
-      return `<button class="tile" data-act="thing" data-id="${esc(t.id)}"><span class="ico">${KINDS[t.kind][0]}</span><b>${esc(t.name)}</b><small>${esc([t.brand, t.model].filter(Boolean).join(" "))}</small>${this.badge(t)}${next ? `<small class="${next.days <= 0 ? "late" : ""}">${esc(next.name)}: ${esc(when(this.lang, next.days))}</small>` : ""}</button>`;
+      return `<button class="tile" data-act="thing" data-id="${esc(t.id)}"><span class="ico">${KINDS[t.kind][0]}</span><b>${esc(t.name)}</b><small>${esc([t.brand, t.model].filter(Boolean).join(" "))}</small>${this.badge(t)}${t.lent ? `<small class="${t.lent.left !== null && t.lent.left <= 0 ? "late" : ""}">🤝 ${esc(t.lent.to)}${t.lent.back ? ` · ${esc(when(this.lang, t.lent.left))}` : ""}</small>` : ""}${next ? `<small class="${next.days <= 0 ? "late" : ""}">${esc(next.name)}: ${esc(when(this.lang, next.days))}</small>` : ""}</button>`;
     }).join("")}</div>`).join("");
   }
 
@@ -500,6 +520,12 @@ class FixMatePanel extends Base {
       this.filter = id;
       this.draw();
     } else if (act === "receipt") this.receipt(id);
+    else if (act === "crafts") this.crafts();
+    else if (act === "craft") this.craftForm(id);
+    else if (act === "remove_craft" && this.armed(el)) this.do(act, { id }).then((ok) => ok && this.crafts());
+    else if (act === "lend") this.lendForm(id);
+    else if (act === "home") this.do(act, { id });
+    else if (act === "complain") this.complain(id);
     else if (act === "pick-all") this.dialog.querySelectorAll(".pick label:not([hidden]) input").forEach((box) => (box.checked = true));
     else if (act === "open-device") {
       this.dialog.close();
@@ -536,8 +562,8 @@ class FixMatePanel extends Base {
     const facts = [[thing.brand, thing.model].filter(Boolean).join(" "), thing.serial && `${say(this.lang, "serial")}: ${thing.serial}`, this.area(thing.area), thing.note].filter(Boolean);
     const past = tasks.flatMap((t) => t.history.map((h, n) => ({ ...h, n, task: t.id, name: t.name }))).sort((a, b) => b.day.localeCompare(a.day));
     this.open(`${this.head(`${KINDS[thing.kind][0]} ${esc(thing.name)}`)}
-      <div class="facts">${facts.map((f) => `<div>${esc(f)}</div>`).join("")}</div>${this.cover(thing)}
-      <div class="acts">${this.data.settings.ai ? `<button class="btn" data-act="ask" data-id="${esc(id)}">💬 ${this.t("askManual")}</button>` : ""}<button class="btn" data-act="label" data-id="${esc(id)}">🏷️ ${this.t("label")}</button></div>
+      <div class="facts">${facts.map((f) => `<div>${esc(f)}</div>`).join("")}</div>${thing.lent ? this.lentRow(thing) : ""}${this.cover(thing)}
+      <div class="acts">${this.data.settings.ai ? `<button class="btn" data-act="ask" data-id="${esc(id)}">💬 ${this.t("askManual")}</button>` : ""}<button class="btn" data-act="label" data-id="${esc(id)}">🏷️ ${this.t("label")}</button><button class="btn" data-act="lend" data-id="${esc(id)}">🤝 ${this.t(thing.lent ? "lendEdit" : "lend")}</button><button class="btn" data-act="complain" data-id="${esc(id)}">✍️ ${this.t("complain")}</button></div>
       <h3>${this.t("tasks")}</h3>${tasks.map((t) => this.taskRow(t)).join("")}
       <div class="acts"><button class="btn" data-act="new-task" data-id="${esc(id)}">＋ ${this.t("addTask")}</button></div>
       <h3>${this.t("parts")}</h3>${thing.parts.map((p) => `<div class="row"><button class="link t" data-act="part" data-id="${esc(p.id)}" data-thing="${esc(id)}"><b>🔩 ${esc(p.name)}</b>${p.number ? `<small>${esc(p.number)}</small>` : ""}</button>${p.url ? `<a class="btn" href="${esc(p.url)}" target="_blank" rel="noreferrer noopener" aria-label="${this.t("partOpen")}: ${esc(p.name)}">🔗</a>` : ""}${this.data.can_shop ? `<button class="btn" data-act="shop_part" data-id="${esc(p.id)}" data-thing="${esc(id)}" aria-label="${this.t("shopAdd")}: ${esc(p.name)}">🛒</button>` : ""}</div>`).join("")}
@@ -554,6 +580,92 @@ class FixMatePanel extends Base {
       if (file) this.send(id, file);
     });
     return undefined;
+  }
+
+  // --- udlån, håndværkere og brevet til butikken ---
+
+  lentRow(thing, link = false) {
+    const { to, since, back, left } = thing.lent;
+    const text = `${this.t("lentOutTo", { to, day: this.day(since) })}${back ? ` · ${this.t("dueBack", { when: when(this.lang, left) })}` : ""}`;
+    const id = esc(thing.id);
+    return `<div class="row ${left !== null && left < 0 ? "late" : ""}"><span class="ico" aria-hidden="true">🤝</span>${link ? `<button class="link t" data-act="thing" data-id="${id}"><b>${esc(thing.name)}</b><small>${text}</small></button>` : `<span class="t">${text}</span>`}
+      <button class="btn" data-act="home" data-id="${id}">${this.t("isHome")}</button></div>`;
+  }
+
+  lendForm(id) {
+    const thing = this.thing(id);
+    if (!thing) return;
+    const lent = thing.lent || {};
+    const names = [...new Set([...Object.values(this._hass.states).filter((s) => s.entity_id.startsWith("person.")).map((s) => s.attributes.friendly_name), ...this.data.things.map((t) => t.lent && t.lent.to)].filter(Boolean))];
+    this.open(`${this.head(`🤝 ${esc(thing.name)}`)}<form><label>${this.t("lentTo")}<input name="to" maxlength="80" required list="names" autocomplete="off" value="${esc(lent.to)}"></label><datalist id="names">${names.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>
+      <label>${this.t("lentBack")}<input type="date" name="back" min="${esc(lent.since || this.data.today)}" value="${esc(lent.back)}"></label><small>${this.t("lendHint")}</small>
+      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="thing" data-id="${esc(id)}">${this.t("cancel")}</button></div></form>`);
+    this.onSave = async (data) => {
+      if (await this.do("lend", { id, ...Object.fromEntries(data) })) this.sheet(id);
+    };
+  }
+
+  crafts() {
+    const rows = this.data.crafts;
+    this.open(`${this.head(`👷 ${this.t("crafts")}`)}${rows.length ? "" : `<p>${this.t("noCrafts")}</p>`}<div class="acts" style="margin-bottom:12px"><button class="btn go" data-act="craft">＋ ${this.t("addCraft")}</button></div>
+      ${rows.map((c) => `<div class="row"><button class="link t" data-act="craft" data-id="${esc(c.id)}"><b>${esc(c.name)}</b><small>${esc([c.trade, c.phone || c.mail].filter(Boolean).join(" · "))}</small>${c.note ? `<br><small>${esc(c.note)}</small>` : ""}</button>${this.call(c)}</div>`).join("")}`, () => this.crafts());
+  }
+
+  craftForm(id) {
+    const craft = this.craft(id) || {};
+    this.open(`${this.head(this.t(craft.id ? "editCraft" : "addCraft"))}<form>
+      <label>${this.t("craftName")}<input name="name" maxlength="80" required value="${esc(craft.name)}"></label>
+      <label>${this.t("trade")}<input name="trade" maxlength="80" list="trades" value="${esc(craft.trade)}"></label><datalist id="trades">${say(this.lang, "trades").split(",").map((x) => `<option value="${esc(x)}"></option>`).join("")}</datalist>
+      <label>${this.t("phone")}<input name="phone" type="tel" maxlength="30" value="${esc(craft.phone)}"></label>
+      <label>${this.t("mail")}<input name="mail" type="email" maxlength="120" value="${esc(craft.mail)}"></label>
+      <label>${this.t("note")}<input name="note" maxlength="300" value="${esc(craft.note)}"></label>
+      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="crafts">${this.t("cancel")}</button>${craft.id ? `<button class="btn bad" type="button" data-act="remove_craft" data-id="${esc(craft.id)}">${this.t("remove")}</button>` : ""}</div></form>`);
+    this.onSave = async (data) => {
+      if (await this.do("craft", { craft: { ...Object.fromEntries(data), id: craft.id || "" } })) this.crafts();
+    };
+  }
+
+  /** Et udkast til butikken. Det bliver kun skrevet, aldrig sendt. */
+  complain(id) {
+    const thing = this.thing(id);
+    if (!thing) return;
+    const home = ["DK", "PRIVATE", "XX"].includes(thing.guess.country) ? String(this.lang) : "1";
+    const wants = ["repair", "swap", "money", "ask"].map((w) => [w, say(this.lang, `w_${w}`)]);
+    this.open(`${this.head(`✍️ ${this.t("complain")}`)}<form><label>${this.t("fault")}<textarea name="fault" rows="2" maxlength="600"></textarea></label>
+      <div class="two"><label>${this.t("found")}<input type="date" name="found" max="${this.data.today}" value="${this.data.today}"></label><label>${this.t("want")}<select name="want">${this.options(wants, "repair")}</select></label></div>
+      <label>${this.t("letterIn")}<select name="lang">${this.options([["0", "Dansk"], ["1", "English"]], home)}</select></label>
+      <label>${this.t("letter")}<textarea id="letter" rows="12"></textarea></label><small>${this.t("complainHint")}</small>
+      <p class="err" role="alert"></p><div class="acts"><button class="btn go" type="button" id="copy">📋 ${this.t("copyText")}</button><button class="btn" type="button" id="mail">✉️ ${this.t("sendMail")}</button><button class="btn" type="button" id="follow">🔔 ${this.t("follow")}</button><button class="btn" type="button" data-act="thing" data-id="${esc(id)}">${this.t("goBack")}</button></div></form>`);
+    const form = this.dialog.querySelector("form"), letter = form.querySelector("#letter");
+    let subject = "";
+    const write = () => {
+      const lang = Number(form.elements.lang.value);
+      const day = (iso) => iso && new Date(`${iso}T12:00`).toLocaleDateString(lang ? "en-GB" : "da-DK", { day: "numeric", month: "long", year: "numeric" });
+      const draft = complaint(lang, thing, { fault: form.elements.fault.value.trim(), found: day(form.elements.found.value), day: day(thing.bought), want: form.elements.want.value, user: (this._hass.user || {}).name });
+      ({ subject } = draft);
+      letter.value = draft.body;
+    };
+    form.addEventListener("input", (e) => e.target !== letter && write());
+    write();
+    form.querySelector("#copy").addEventListener("click", async () => {
+      let ok = true;
+      try {
+        await navigator.clipboard.writeText(letter.value);
+      } catch { // uden https er der ingen udklipsholder
+        letter.select();
+        ok = document.execCommand("copy");
+      }
+      this.toast(say(this.lang, ok ? "copied" : "noCopy"));
+    });
+    form.querySelector("#mail").addEventListener("click", () => window.open(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(letter.value.replace(/\n/g, "\r\n"))}`, "_self"));
+    form.querySelector("#follow").addEventListener("click", async (e) => {
+      const button = e.currentTarget, next = new Date(`${this.data.today}T12:00Z`);
+      button.disabled = true;
+      next.setUTCDate(next.getUTCDate() + 14);
+      const name = say(this.lang, "followTask", { shop: thing.shop || say(this.lang, "theShop") }).slice(0, 80);
+      if (await this.do("task", { task: { name, thing: id, next: next.toISOString().slice(0, 10), note: form.elements.fault.value.trim() } })) this.toast(say(this.lang, "followed"));
+      else button.disabled = false;
+    });
   }
 
   /** Billederne fra en gang, opgaven blev lavet. */
@@ -627,7 +739,7 @@ class FixMatePanel extends Base {
     const status = t.closed ? say(this.lang, "finished") : t.days === null ? this.waits(t) : when(this.lang, t.days);
     const how = t.every ? `${say(this.lang, "every")} ${every(this.lang, t.every, t.unit)}` : "";
     return `<div class="row ${t.days !== null && t.days < 0 ? "late" : ""}"><button class="link t" data-act="edit-task" data-id="${esc(t.id)}"><b>${esc(t.name)}</b><small>${esc([status, how].filter(Boolean).join(" · "))}</small>${t.note ? `<br><small>${esc(t.note)}</small>` : ""}</button>
-      ${t.needs && this.data.can_shop ? `<button class="btn" data-act="shop" data-id="${esc(t.id)}" aria-label="${this.t("shopAdd")}: ${esc(t.needs)}">🛒 ${esc(t.needs)}</button>` : t.needs ? `<small>🛒 ${esc(t.needs)}</small>` : ""}
+      ${t.closed ? "" : this.call(this.craft(t.craft))}${t.needs && this.data.can_shop ? `<button class="btn" data-act="shop" data-id="${esc(t.id)}" aria-label="${this.t("shopAdd")}: ${esc(t.needs)}">🛒 ${esc(t.needs)}</button>` : t.needs ? `<small>🛒 ${esc(t.needs)}</small>` : ""}
       ${t.history.length ? `<button class="btn" data-act="undo" data-id="${esc(t.id)}">${this.t("undo")}</button>` : ""}
       ${t.closed ? "" : `<button class="btn go" data-act="done" data-id="${esc(t.id)}">${this.t("done")}</button>`}</div>`;
   }
@@ -1028,6 +1140,7 @@ class FixMatePanel extends Base {
       ${this.field("next", task.next, 'type="date"')}
       ${this.field("needs", task.needs, 'maxlength="120" list="parts"')}<datalist id="parts">${this.data.things.flatMap((t) => (t.id === task.thing || !task.thing ? t.parts : [])).map((p) => `<option value="${esc(p.name)}">${esc(p.number)}</option>`).join("")}</datalist>
       <label>${this.t("note")}<textarea name="note" rows="2" maxlength="1000">${esc(task.note)}</textarea></label>
+      ${this.data.crafts.length ? `<label>👷 ${this.t("craft")}<select name="craft">${this.options([["", say(this.lang, "noCraft")], ...this.data.crafts.map((c) => [c.id, [c.name, c.trade].filter(Boolean).join(" · ")])], task.craft || "")}</select></label>` : ""}
       ${counters.length ? `<details ${task.count ? "open" : ""}><summary>${this.t("counter")}</summary>
         <label>${this.t("counts")}<select name="count">${this.options([["", say(this.lang, "noCounter")], ...counters], task.count || "")}</select></label>
         ${this.field("per", task.per, 'inputmode="numeric"')}<small>${this.t("counterHint")}</small></details>` : ""}
