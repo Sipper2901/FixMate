@@ -126,7 +126,7 @@ SENTENCES = {
     ],
     "lent": [
         "hvem har lånt {thing}",
-        "who (borrowed|has borrowed|has) [the|my] {thing}",
+        "who (borrowed|has borrowed) [the|my] {thing}",
     ],
     "cover": [
         "er der [stadig] garanti på {thing}",
