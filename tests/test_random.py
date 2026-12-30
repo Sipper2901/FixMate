@@ -22,16 +22,18 @@ def test_en_opgave_uden_sin_ting() -> None:
 @pytest.mark.parametrize("seed", range(6))
 async def test_bogen_kan_altid_laeses_igen(seed) -> None:
     luck, book, keys = random.Random(seed), Book(), []
-    regrets = Undo(lambda: book, ("things", "tasks"))
+    regrets = Undo(lambda: book, ("things", "tasks", "crafts"))
 
     def one() -> None:
         thing, task = luck.choice([*book.things, ""]), luck.choice([*book.tasks, ""])
-        match luck.randrange(8):
+        craft = luck.choice([*book.crafts, ""])
+        match luck.randrange(12):
             case 0:
                 book.save_thing({"name": "Ovn", "bought": "2025-05-01"})
             case 1 | 2:
                 every = luck.choice((1, 3, None))
-                raw = {"name": "Rens", "thing": thing, "every": every, "next": "2027-01-01"}
+                raw = {"name": "Rens", "thing": thing, "every": every, "next": "2027-01-01",
+                       "craft": craft}  # fmt: skip
                 book.save_task(raw, TODAY)
             case 3:
                 book.remove_thing(thing)
@@ -43,6 +45,14 @@ async def test_bogen_kan_altid_laeses_igen(seed) -> None:
                 book.undo(task)
             case 7:
                 book.later(task, TODAY)
+            case 8:
+                book.lend(thing, "Ida", luck.choice((None, "2027-01-05")), TODAY)
+            case 9:
+                book.home_again(thing)
+            case 10:
+                book.save_craft({"name": "Bo", "phone": "12 34 56 78"})
+            case 11:
+                book.remove_craft(craft)
 
     async def work() -> None:
         one()

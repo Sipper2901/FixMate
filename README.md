@@ -12,7 +12,10 @@
 
 - 🧰 **Alt i hjemmet ét sted.** Tilføj selv, eller sæt hak ved de enheder, Home Assistant allerede kender, og tilføj dem på én gang.
 - 💡 **Forslag til opgaver** til 21 slags ting, fx emhætte, røgalarm, vaskemaskine, varmepumpe, bil og 3D-printer.
-- 🔩 **Reservedele.** Skriv, hvilke dele en ting bruger, hvor mange der er tilbage, og hvor de ligger. Er der få tilbage, kan du sætte dem på indkøbslisten med ét tryk.
+- 🔩 **Reservedele.** Skriv, hvilke dele en ting bruger, med varenummer og et link til butikken. Så kan du sætte dem på indkøbslisten med ét tryk.
+- 🤝 **Udlånt.** Skriv, hvem der har lånt boremaskinen, og hvornår den skal være tilbage. Så får du besked den dag og igen efter en uge. Spørg også Assist: *Hvem har lånt boremaskinen?*
+- 👷 **Håndværkere.** Gem VVS'eren og elektrikeren med nummer og mail, og vælg dem på en opgave. Så ringer du direkte fra opgaven eller fra beskeden på telefonen.
+- ✍️ **Skriv til butikken.** Er noget gået i stykker, laver FixMate et udkast på dansk eller engelsk med købsdato, model, serienummer og fejlen. Du retter i det og sender det selv.
 - ↩️ **Sendes retur.** Skriv den sidste dag for at sende en ting tilbage, så får du besked, før det er for sent.
 - 🔔 **Besked på telefonen**, når en opgave skal laves, og igen efter en uge. Tryk *Lavet* eller *Om en uge* i beskeden.
 - 🏷️ **Mærke på tingen.** Print en QR-kode, eller brug et NFC-mærke. Scan det, så kommer tingen frem med manual og opgaver. På iPhone kommer den som en besked, du trykker på.

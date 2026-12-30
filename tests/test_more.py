@@ -9,7 +9,7 @@ from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
 from test_integration import PNG, ask, entry  # noqa: F401
 
-from custom_components.fixmate.book import Book
+from custom_components.fixmate.book import Book, BookError
 
 TODAY = date(2026, 12, 28)
 PDF = b"%PDF-1.7 manual"
@@ -182,3 +182,77 @@ async def test_en_liste_der_ikke_svarer(hass, entry) -> None:  # noqa: F811
     assert not await mate.shop("Filter", quiet=True)
     with pytest.raises(TimeoutError):
         await mate.shop("Filter")
+
+
+def test_udlaan() -> None:
+    book = Book()
+    drill = book.save_thing({"name": "Boremaskine"})
+    book.lend(drill, " Ida  Holm ", "2026-12-30", TODAY)
+    assert book.things[drill]["lent"]["to"] == "Ida Holm" and book.overdue(TODAY) == []
+    late = date(2026, 12, 30)
+    assert book.ask_back(late) == [drill] and book.ask_back(late) == []
+    assert book.ask_back(date(2027, 1, 6)) == [drill]
+    book.lend(drill, "Bo", "2026-12-30", late)  # kun navnet er nyt
+    lent = book.things[drill]["lent"]
+    assert lent["since"] == "2026-12-28" and lent["told"] == "2027-01-06"
+    book.lend(drill, "Bo", "2027-02-01", late)
+    assert book.things[drill]["lent"]["told"] is None
+    book.save_thing({**book.things[drill], "id": drill, "name": "Bor"})  # rettes tingen, bliver det
+    assert book.things[drill]["lent"]["to"] == "Bo"
+    assert Book.restore(book.dump(), "DK", TODAY).dump() == book.dump()
+    for to, back in (("", None), ("Bo", "2026-12-01"), ("Bo", "i morgen")):
+        with pytest.raises(BookError):
+            book.lend(drill, to, back, TODAY)
+    book.home_again(drill)
+    with pytest.raises(BookError):
+        book.home_again(drill)
+    old = book.dump()
+    del old["things"][drill]["lent"], old["crafts"]  # fra før det fandtes
+    assert Book(old).things[drill]["lent"] is None
+
+
+def test_haandvaerkere() -> None:
+    book = Book()
+    key = book.save_craft({"name": "Bo VVS", "trade": "VVS", "phone": "+45 12 34 56 78"})
+    task = book.save_task({"name": "Tjek vand", "next": "2027-01-01", "craft": key}, TODAY)
+    assert Book.restore(book.dump(), "DK", TODAY).dump() == book.dump()
+    empty = Book()
+    empty.add_missing(Book(book.dump()))
+    assert empty.crafts == book.crafts and empty.tasks[task]["craft"] == key
+    for row in ({"name": "x"}, {"name": "", "phone": "12345678"}, {"name": "x", "phone": "ring"},
+                {"name": "x", "phone": "()--"}, {"name": "x", "mail": "a@b?bcc=c@d"}):  # fmt: skip
+        with pytest.raises(BookError):
+            book.save_craft(row)
+    with pytest.raises(BookError):
+        book.save_task({"name": "x", "next": "2027-01-01", "craft": "0" * 12}, TODAY)
+    book.remove_craft(key)
+    assert book.tasks[task]["craft"] == ""
+
+
+async def test_udlaan_og_opkald_i_beskeder(hass, entry, hass_ws_client) -> None:  # noqa: F811
+    mate, client = entry.runtime_data, await hass_ws_client(hass)
+    sent = async_mock_service(hass, "notify", "mobile_app_min")
+    mate.book.set_settings({"phones": ["mobile_app_min"]})
+    today = mate.today.isoformat()
+    thing = mate.book.save_thing({"name": "Boremaskine"})
+    answer = await ask(client, "lend", {"id": thing, "to": "Ida", "back": today})
+    assert answer["success"]
+    answer = await ask(client, "craft", {"craft": {"name": "Bo", "phone": "+45 12-34"}})
+    craft = answer["result"]["id"]
+    mate.book.save_task({"name": "Kig på røret", "next": today, "craft": craft}, mate.today)
+    assert [r["icon"] for r in mate.for_today()] == ["🔧", "🤝"]
+    assert "🤝" in [r["icon"] for r in mate.week()] and "👷" in [r["icon"] for r in mate.find()]
+    assert "Ida" in await mate.spoken("lent", {"thing": "boremaskine"})
+    await mate.remind()
+    await hass.async_block_till_done()
+    call = sent[0].data["data"]["actions"][-1]
+    assert call["action"] == "URI" and call["uri"] == "tel:+451234"
+    home = sent[1].data["data"]["actions"][0]["action"]
+    hass.bus.async_fire("mobile_app_notification_action", {"action": home})
+    await hass.async_block_till_done()
+    assert mate.book.things[thing]["lent"] is None and sent[-1].data["message"].startswith("clear")
+    hass.bus.async_fire("mobile_app_notification_action", {"action": home})  # en gammel besked
+    await hass.async_block_till_done()
+    answer = await ask(client, "remove_craft", {"id": craft})
+    assert await mate.undo(answer["result"]["undo"])
+    assert craft in mate.book.crafts and mate.book.tasks[next(iter(mate.book.tasks))]["craft"]

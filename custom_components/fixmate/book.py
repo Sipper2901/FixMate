@@ -22,6 +22,8 @@ REMIND_EVERY = 7  # dage mellem beskeder om den samme opgave
 WARRANTY_NOTICE = 30  # dage før garantien udløber
 RETURN_NOTICE = 3  # dage før den sidste dag, den kan sendes retur
 MAX_PARTS = 30  # reservedele på en ting
+MAX_CRAFTS = 100  # håndværkere
+PHONE = re.compile(r"^\+?[\d ()./-]{3,30}$")
 MAX_PICS = 8  # før- og efterbilleder til én gang
 PIC_ROWS = 20  # de seneste gange, hvor billederne bliver gemt
 UNITS = ("days", "weeks", "months", "years")
@@ -37,7 +39,7 @@ COUNTER = re.compile(r"^[a-z]{1,20}:[\w-]{1,60}:(runs|hours)$")  # app:maskine:h
 # Det på en opgave, der er kommet til siden, så en ældre servicebog stadig kan læses
 LATER_FIELDS: dict[str, Any] = {
     "count": "", "count_name": "", "per": None, "from": None, "used": None, "ref": "",
-    "shopped": False, "pics": [],
+    "shopped": False, "pics": [], "craft": "",
 }  # fmt: skip
 
 
@@ -59,7 +61,7 @@ def add(day: date, n: int, unit: str) -> date:
 
 
 def _text(value: Any, size: int = 80, need: bool = False) -> str:
-    text = " ".join(str(value or "").split())[:size]
+    text = " ".join(str(value or "").split())[:size].strip()
     if need and not text:
         raise BookError("name")
     return text
@@ -124,6 +126,28 @@ def _part(raw: Mapping[str, Any]) -> dict[str, str]:
     return {"id": key, "name": name, "number": number, "url": url}
 
 
+def _craft(raw: Mapping[str, Any]) -> dict[str, str]:
+    """En håndværker: navnet, faget, nummeret og mailen."""
+    phone, mail = _text(raw.get("phone"), 40), _text(raw.get("mail"), 120)
+    if phone and (not PHONE.match(phone) or sum(c.isdigit() for c in phone) < 3):
+        raise BookError("phone")
+    if mail and not re.match(r"^[^\s@<>?&]+@[^\s@<>?&]+$", mail):
+        raise BookError("mail")
+    if not phone and not mail:
+        raise BookError("phone")
+    row = {"name": _text(raw.get("name"), need=True), "trade": _text(raw.get("trade"))}
+    return {**row, "phone": phone, "mail": mail, "note": _text(raw.get("note"), 300)}
+
+
+def _lent(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Hvem der har lånt tingen, fra hvornår, og hvornår den skal være hjemme igen."""
+    since, back = _day(raw["since"]), _day(raw.get("back"))
+    if since is None or (back and back < since):
+        raise BookError("date")
+    to = _text(raw.get("to"), need=True)
+    return {"to": to, "since": since, "back": back, "told": _day(raw.get("told"))}
+
+
 def _state(raw: Mapping[str, Any]) -> dict[str, Any]:
     """Det på en opgave, man ikke selv skriver: historik, og hvor langt den er."""
     history = [
@@ -184,22 +208,28 @@ class Book:
         self.things: dict[str, dict[str, Any]] = data.get("things") or {}
         self.tasks: dict[str, dict[str, Any]] = data.get("tasks") or {}
         self.loose: dict[str, dict[str, Any]] = data.get("loose") or {}
+        self.crafts: dict[str, dict[str, str]] = data.get("crafts") or {}
         self.settings: dict[str, Any] = {**SETTINGS, **(data.get("settings") or {})}
         for thing in self.things.values():
             if "claims" not in thing:  # fra 0.1.0, hvor garanti og reklamation var ét felt
                 if thing["warranty"] == 24:
                     thing["warranty"] = None
                 thing.update(claims=None, country="", warned=[])
-            later = {"tag": "", "back": None, "back_told": False, "parts": [], "past": {}}
+            later = {"tag": "", "back": None, "back_told": False, "parts": [], "past": {},
+                     "lent": None}  # fmt: skip
             for name, empty in later.items():
                 thing.setdefault(name, deepcopy(empty))
         self.tasks = {k: {**LATER_FIELDS, **t} for k, t in self.tasks.items()}
+        for task in self.tasks.values():  # til og med 0.9.0 kunne fortryd tage datoen fra en opgave
+            if not (task["next"] or task["entity"] or task["count"]):
+                task["next"] = date.today().isoformat()
 
     def dump(self) -> dict[str, Any]:
         return {
             "things": self.things,
             "tasks": self.tasks,
             "loose": self.loose,
+            "crafts": self.crafts,
             "settings": self.settings,
         }
 
@@ -234,6 +264,7 @@ class Book:
             "tag": _text(raw.get("tag", old.get("tag", "")), 200),
             "back": _day(raw.get("back", old.get("back"))),  # sidste dag, den kan sendes retur
             "parts": old.get("parts", []),
+            "lent": old.get("lent"),
             "past": old.get("past", {}),  # det, opgaver, der er slettet igen, har kostet
         }
         # En ny dato giver en ny besked
@@ -265,6 +296,59 @@ class Book:
         self.tasks = {k: t for k, t in self.tasks.items() if k not in gone}
         ids = [f["id"] for f in thing["files"]] + [p["id"] for t in gone.values() for p in shots(t)]
         return [i for i in ids if self.file(i) is None]
+
+    # --- udlån -----------------------------------------------------------------------------
+
+    def lend(self, key: str, to: Any, back: Any, today: date) -> None:
+        """Tingen er lånt ud. Er den det i forvejen, bliver navnet og dagen rettet."""
+        if key not in self.things:
+            raise BookError("gone")
+        thing = self.things[key]
+        old = thing["lent"] or {"since": today.isoformat()}
+        new = _lent({"since": old["since"], "to": to, "back": back})
+        if new["back"] == old.get("back"):
+            new["told"] = old.get("told")
+        thing["lent"] = new
+
+    def home_again(self, key: str) -> None:
+        if key not in self.things or not self.things[key]["lent"]:
+            raise BookError("gone")
+        self.things[key]["lent"] = None
+
+    def overdue(self, today: date) -> list[str]:
+        """Udlånte ting, der skulle være hjemme nu. Den ældste først."""
+        rows = {k: t["lent"]["back"] for k, t in self.things.items() if t["lent"]}
+        late = [k for k, back in rows.items() if back and back <= today.isoformat()]
+        return sorted(late, key=lambda k: (rows[k], self.things[k]["name"]))
+
+    def ask_back(self, today: date) -> list[str]:
+        """Dem, der skal mindes om nu, og igen efter en uge. De huskes som sagt."""
+        found = []
+        for key in self.overdue(today):
+            told = self.things[key]["lent"]["told"]
+            if not told or (today - date.fromisoformat(told)).days >= REMIND_EVERY:
+                self.things[key]["lent"]["told"] = today.isoformat()
+                found.append(key)
+        return found
+
+    # --- håndværkere -----------------------------------------------------------------------
+
+    def save_craft(self, raw: Mapping[str, Any]) -> str:
+        key = str(raw.get("id") or "")
+        if key and key not in self.crafts:
+            raise BookError("gone")
+        if not key and len(self.crafts) >= MAX_CRAFTS:
+            raise BookError("full")
+        row = _craft(raw)
+        key = key or new_id()
+        self.crafts[key] = row
+        return key
+
+    def remove_craft(self, key: str) -> None:
+        if key not in self.crafts:
+            raise BookError("gone")
+        del self.crafts[key]
+        self.let_go()
 
     # --- reservedele -----------------------------------------------------------------------
 
@@ -405,8 +489,13 @@ class Book:
                     for k, v in dict(thing["past"]).items()
                     if THING_ID.match(k)
                 }
+                row["lent"] = _lent(thing["lent"]) if thing["lent"] else None
                 row["parts"] = [_part({**p, "id": p["id"]}) for p in thing["parts"][:MAX_PARTS]]
                 book.things[key] = row
+            for key, craft in raw.crafts.items():
+                if not THING_ID.match(key) or len(book.crafts) >= MAX_CRAFTS:
+                    raise BookError("backup")
+                book.crafts[key] = _craft(craft)
             for key, task in raw.tasks.items():
                 if not THING_ID.match(key):
                     raise BookError("backup")
@@ -419,8 +508,12 @@ class Book:
         return book
 
     def let_go(self) -> None:
-        """Er tingen slettet, og bliver kun opgaven lagt tilbage, hører den til hjemmet."""
+        """Er tingen slettet, og bliver kun opgaven lagt tilbage, hører den til hjemmet.
+
+        En håndværker, der er slettet, står heller ikke på opgaven mere."""
         for task in self.tasks.values():
+            if task["craft"] and task["craft"] not in self.crafts:
+                task["craft"] = ""
             if task["thing"] and task["thing"] not in self.things:
                 task["thing"] = ""
 
@@ -433,8 +526,12 @@ class Book:
             if k not in self.tasks
             and (not t["thing"] or t["thing"] in things or t["thing"] in self.things)
         }
+        crafts = {k: c for k, c in other.crafts.items() if k not in self.crafts}
         if len(self.things) + len(things) > MAX_THINGS or len(self.tasks) + len(tasks) > MAX_TASKS:
             raise BookError("full")
+        if len(self.crafts) + len(crafts) > MAX_CRAFTS:
+            raise BookError("full")
+        self.crafts = {**self.crafts, **crafts}
         self.things = {**self.things, **things}
         self.tasks = {**self.tasks, **tasks}
 
@@ -474,6 +571,9 @@ class Book:
         thing = str(raw.get("thing") or "")
         if thing and thing not in self.things:
             raise BookError("gone")
+        craft = str(raw.get("craft", old.get("craft")) or "")
+        if craft and craft not in self.crafts:
+            raise BookError("gone")
         every = _number(raw.get("every"), 3650)
         unit = raw.get("unit") if raw.get("unit") in UNITS else "months"
         if every is not None and (every < 1 or every != int(every)):
@@ -510,6 +610,7 @@ class Book:
             "from": old.get("from") if same else None,
             "used": old.get("used") if same else None,
             "ref": old.get("ref", ""),
+            "craft": craft,
             "shopped": bool(old.get("shopped")) and raw.get("needs") == old.get("needs"),
             "needs": _text(raw.get("needs"), 120),
             "note": str(raw.get("note") or "").strip()[:1000],
@@ -522,6 +623,9 @@ class Book:
             "kept": old.get("kept") if due == old.get("next") and source else None,
             "told": old.get("told") if due == old.get("next") else None,
         }
+        if old and not source:  # en anden føler: det, den gamle havde målt, må ikke komme igen
+            empty = {"since": None, "muted": False, "kept": None, "from": None, "used": None}
+            row["history"] = [{**h, "before": {**h["before"], **empty}} for h in row["history"]]
         key = key or new_id()
         self.tasks[key] = row
         return key
@@ -616,7 +720,10 @@ class Book:
             raise BookError("history")
         last = task["history"][-1]
         task["history"] = task["history"][:-1]
-        task.update(last["before"], closed=False)
+        before = dict(last["before"])
+        if not (before["next"] or task["entity"] or task["count"]):
+            before["next"] = task["next"]  # føleren er taget af siden, så datoen er alt, den har
+        task.update(before, closed=False)
         # Alle billederne er stadig i brug, også hvis der er taget nye imens
         task["pics"] = [*last.get("pics", []), *task["pics"]]
 
@@ -809,10 +916,16 @@ class Book:
                 **self.ends(key),
                 "back": date.fromisoformat(thing["back"]) if thing["back"] else None,
             }
+            lent = thing["lent"]
+            home = date.fromisoformat(lent["back"]) if lent and lent["back"] else None
             things.append(
                 {
                     **{k: v for k, v in thing.items() if k not in ("warned", "back_told", "past")},
                     "id": key,
+                    "lent": {k: lent[k] for k in ("to", "since", "back")}
+                    | {"left": (home - today).days if home else None}
+                    if lent
+                    else None,
                     "upkeep": self.upkeep(key),
                     "guess": self.cover(thing)["guess"],
                     "ends": {k: d.isoformat() if d else None for k, d in ends.items()},
@@ -838,7 +951,9 @@ class Book:
                     "days": (due - today).days if due else None,
                 }
             )
+        crafts = [{**c, "id": k} for k, c in self.crafts.items()]
         return {
+            "crafts": sorted(crafts, key=lambda c: (c["trade"].casefold(), c["name"].casefold())),
             "things": sorted(things, key=lambda t: t["name"].casefold()),
             "tasks": sorted(tasks, key=lambda t: (t["due"] or "9999", t["title"].casefold())),
             "settings": self.settings,
