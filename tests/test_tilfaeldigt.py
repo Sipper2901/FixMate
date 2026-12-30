@@ -91,6 +91,35 @@ def _step(rnd: random.Random, book: Book, today: date) -> None:
                 lambda: book.spend(rnd.choice([*book.cards, ""]), rnd.choice([None, 99.95])),
                 lambda: book.remove_card(rnd.choice([*book.cards, ""])),
                 lambda: (book.roll(today), book.paper_news(today)),
+                lambda: book.save_car(
+                    {
+                        "id": rnd.choice([*book.cars, ""]),
+                        "name": "Skoda",
+                        "thing": thing,
+                        "check": rnd.choice([None, "2027-01-20", today.isoformat()]),
+                    }
+                ),
+                lambda: book.add_fuel(
+                    rnd.choice([*book.cars, ""]),
+                    {
+                        "day": (today - timedelta(days=rnd.randint(-1, 9))).isoformat(),
+                        "km": rnd.randint(1, 9999),
+                        "amount": rnd.choice([None, "40,5"]),
+                        "cost": rnd.choice([None, 500]),
+                    },
+                    today,
+                ),
+                lambda: book.checked(rnd.choice([*book.cars, ""]), today),
+                lambda: book.car_news(today),
+                lambda: book.remove_car(rnd.choice([*book.cars, ""])),
+                lambda: book.save_paint(
+                    {
+                        "id": rnd.choice([*book.paints, ""]),
+                        "room": rnd.choice(["Stue", ""]),
+                        "color": rnd.choice(["", "#FFffff", "rød"]),
+                    }
+                ),
+                lambda: book.remove_paint(rnd.choice([*book.paints, ""])),
             ]
         )()
 
@@ -106,6 +135,7 @@ def test_the_backup_can_always_be_read_again(seed: int) -> None:
             continue
         for key, task in book.tasks.items():
             assert task["next"] or task["entity"] or task["count"], (key, task)
+        book.public(today)
         data = json.loads(json.dumps(book.dump()))
         assert Book.restore(data, "DK", today).dump() == book.dump()
 

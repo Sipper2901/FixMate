@@ -19,6 +19,8 @@
 - 💰 **What does the home cost?** See subscriptions and service together per month and year, what costs the most, and what you have bought. Go back to earlier years.
 - 🏷️ **What is it worth now?** FixMate estimates the value from price, age and type. It is shown on each thing and in the list for insurance.
 - 🎁 **Gift cards.** Save the amount, code and expiry date. You are told 30 and 7 days before it expires, and you can subtract what you have used.
+- 🚗 **The car.** Enter the next inspection, and you are told 30 and 7 days before. Enter kilometres and price when you fill up or charge, and see how much it uses and what a kilometre costs with service and repairs.
+- 🎨 **Paint and colours.** Save the colour code, gloss, brand and shop for each room, so you can buy the right one again. Add it to the shopping list with one tap.
 - ✍️ **Write to the shop.** When something breaks, FixMate drafts a letter in Danish or English with purchase date, model, serial number and the fault. You edit it and send it yourself.
 - ↩️ **Returns.** Enter the last day to send a thing back, and you are told before it is too late.
 - 🔔 **A message on your phone** when a task is due, and again after a week. Tap *Done* or *In a week* in the message.

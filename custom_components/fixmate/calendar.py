@@ -49,6 +49,11 @@ class FixMateCalendar(FixMateEntity, CalendarEntity):
             for r in book.cards.values()
             if r["until"] and r["left"] != 0
         ]
+        rows += [
+            (date.fromisoformat(r["check"]), f"🚗 {ends('check', name=r['name'])}", r["note"])
+            for r in book.cars.values()
+            if r["check"]
+        ]
         return [
             CalendarEvent(start=d, end=d + timedelta(days=1), summary=s, description=n or None)
             for d, s, n in sorted(rows, key=lambda r: r[:2])

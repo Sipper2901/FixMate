@@ -32,6 +32,7 @@ from .book import FILE_ID, BookError, part_text
 from .const import DOMAIN, PANEL_URL, SIGNAL, STATIC_URL
 from .coordinator import MAX_FILE, FixMate, FixMateEntry, file_type
 from .cover import estimate
+from .garage import paint_text
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = ["calendar", "sensor", "todo"]
@@ -323,7 +324,59 @@ async def _spend(mate: FixMate, data: dict[str, Any]) -> None:
     await mate.changed()
 
 
+async def _car(mate: FixMate, data: dict[str, Any]) -> Any:
+    key = mate.book.save_car(data["car"])
+    await mate.changed()
+    return {"id": key}
+
+
+async def _remove_car(mate: FixMate, data: dict[str, Any]) -> None:
+    mate.book.remove_car(data["id"])
+    await mate.changed()
+
+
+async def _checked(mate: FixMate, data: dict[str, Any]) -> None:
+    await mate.checked(data["id"])
+
+
+async def _fuel(mate: FixMate, data: dict[str, Any]) -> Any:
+    key = mate.book.add_fuel(data["car"], data["fuel"], mate.today)
+    await mate.changed()
+    return {"id": key}
+
+
+async def _remove_fuel(mate: FixMate, data: dict[str, Any]) -> None:
+    mate.book.remove_fuel(data["car"], data["id"])
+    await mate.changed()
+
+
+async def _paint(mate: FixMate, data: dict[str, Any]) -> Any:
+    key = mate.book.save_paint(data["paint"])
+    await mate.changed()
+    return {"id": key}
+
+
+async def _remove_paint(mate: FixMate, data: dict[str, Any]) -> None:
+    mate.book.remove_paint(data["id"])
+    await mate.changed()
+
+
+async def _shop_paint(mate: FixMate, data: dict[str, Any]) -> None:
+    paint = mate.book.paint(data["id"])
+    if not mate.can_shop:
+        raise BookError("list")
+    await mate.shop(mate.say("paint", text=paint_text(paint) or paint["room"]))
+
+
 ACTIONS: dict[str, Action] = {
+    "car": _car,
+    "remove_car": _remove_car,
+    "checked": _checked,
+    "fuel": _fuel,
+    "remove_fuel": _remove_fuel,
+    "paint": _paint,
+    "remove_paint": _remove_paint,
+    "shop_paint": _shop_paint,
     "thing": _thing,
     "remove_thing": _remove_thing,
     "task": _task,
