@@ -29,6 +29,7 @@ from homeassistant.util import slugify
 from . import backup, copies, hub, mates, post, problems, scan
 from .book import COUNTER, Book, BookError, part_text
 from .const import (
+    CHECKED,
     DOMAIN,
     DONE,
     EVENT_DONE,
@@ -42,6 +43,7 @@ from .const import (
     STORAGE_VERSION,
     TAG,
 )
+from .garage import paint_text
 from .speak import Speak, listed
 from .undo import KEEP as REGRET
 from .undo import Undo
@@ -81,6 +83,11 @@ SAY = {
         "{to} borrowed it. It was due back {day}.",
     ),
     "lent_week": ("{thing} skal hjem fra {to}", "{thing} is due back from {to}"),
+    "check": ("{name} skal synes", "{name} needs its inspection"),
+    "check_text": ("Senest {day}.", "By {day}."),
+    "check_late": ("Det skulle være sket {day}.", "It was due on {day}."),
+    "check_did": ("Den er synet", "It's inspected"),
+    "paint": ("Maling: {text}", "Paint: {text}"),
     "contract": ("Vil I beholde {name}?", "Do you want to keep {name}?"),
     "contract_renew": (
         "Det skal siges op senest {last}. Ellers bliver det fornyet {day}.",
@@ -185,7 +192,9 @@ class FixMate:
         self.book = Book()
         self.store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self.folder = Path(hass.config.path(FILES))
-        self.regrets = Undo(lambda: self.book, ("things", "tasks", "crafts", "contracts", "cards"))
+        self.regrets = Undo(
+            lambda: self.book, ("things", "tasks", "crafts", "contracts", "cards", "cars", "paints")
+        )
         self._hidden: dict[str, CALLBACK_TYPE] = {}  # filer, der snart bliver slettet
         self._import: tuple[Path, datetime] | None = None  # en backup, der er set, men ikke valgt
         self._watched: set[str] = set()
@@ -322,7 +331,22 @@ class FixMate:
             }
             for key in self.book.expiring(self.today, 7)
         ]
+        rows += [
+            {
+                "id": f"check-{key}",
+                "icon": "🚗",
+                "text": self.say("check", name=self.book.cars[key]["name"]),
+                "note": self._check_text(self.book.cars[key]),
+                "level": "today",
+                "url": f"/{PANEL_URL}?cars=1",
+            }
+            for key in self.book.checks(self.today, 7)
+        ]
         return rows
+
+    def _check_text(self, row: dict[str, Any]) -> str:
+        day = date.fromisoformat(row["check"])
+        return self.say("check_late" if day < self.today else "check_text", day=f"{day:%d.%m.%Y}")
 
     def money(self, value: float) -> str:
         text = f"{value:.2f}".removesuffix(".00")
@@ -374,6 +398,11 @@ class FixMate:
         ):  # fmt: skip
             rows += [{"icon": icon, "text": r["name"], "note": r["note"],
                       "url": f"/{PANEL_URL}?{what}=1"} for r in papers.values()]  # fmt: skip
+        rows += [{"icon": "🚗", "text": c["name"], "note": c["plate"], "words": c["note"],
+                  "url": f"/{PANEL_URL}?cars=1"} for c in self.book.cars.values()]  # fmt: skip
+        rows += [{"icon": "🎨", "text": p["room"], "note": paint_text(p),
+                  "words": f"{p['shop']} {p['note']}", "url": f"/{PANEL_URL}?paints=1"}
+                 for p in self.book.paints.values()]  # fmt: skip
         return rows
 
     def week(self) -> list[dict[str, Any]]:
@@ -402,6 +431,10 @@ class FixMate:
             row = self.book.cards[key]
             text = self.say("card_week", name=row["name"])
             rows.append({"icon": "🎁", "text": text, "day": row["until"]})
+        for key in self.book.checks(self.today, 7):
+            row = self.book.cars[key]
+            text = self.say("check", name=row["name"])
+            rows.append({"icon": "🚗", "text": text, "day": row["check"]})
         return rows
 
     def for_saved(self) -> list[dict[str, Any]]:
@@ -783,6 +816,12 @@ class FixMate:
             row = self.book.cards[key]
             title = self.say("card", name=row["name"])
             ends.append((title, self._card_text(row), f"fixmate-card-{key}"))
+        cars = self.book.car_news(self.today)
+        for key in cars:
+            row = self.book.cars[key]
+            actions = [{"action": CHECKED + key, "title": self.say("check_did")}]
+            title = self.say("check", name=row["name"])
+            home.append((title, self._check_text(row), f"fixmate-check-{key}", actions))
         if len(tasks) > SINGLE:
             names = "\n".join(f"• {self.book.title(k)}" for k in tasks[:10])
             await self._push(self.say("many", n=len(tasks)), names, "fixmate")
@@ -804,7 +843,7 @@ class FixMate:
                 await self._push(*row)
         for row in (*ends, *home):
             await self._push(*row)
-        if tasks or ending or back or lent or deciding or cards:
+        if tasks or ending or back or lent or deciding or cards or cars:
             await self.changed()
 
     async def test(self) -> int:
@@ -855,6 +894,11 @@ class FixMate:
             if (key := action.removeprefix(KEEP)) in self.book.deciding(self.today):
                 await self.keep(key)
             return
+        if action.startswith(CHECKED):
+            # Et tryk på en gammel besked må ikke flytte det næste syn
+            if (key := action.removeprefix(CHECKED)) in self.book.checks(self.today):
+                await self.checked(key)
+            return
         for start, act in ((DONE, self.done), (LATER, self.later)):
             key = action.removeprefix(start)
             # Trykket kan komme fra en gammel besked, så opgaven skal stadig vente
@@ -892,6 +936,12 @@ class FixMate:
         self.book.keep(key)
         await self.changed()
         await self._clear(f"contract-{key}")
+
+    async def checked(self, key: str) -> None:
+        """Bilen er synet, og der er en ny dag til næste gang."""
+        self.book.checked(key, self.today)
+        await self.changed()
+        await self._clear(f"check-{key}")
 
     async def shop(self, text: str, quiet: bool = False) -> bool:
         """Sæt varen på den valgte liste eller på MenuMates."""

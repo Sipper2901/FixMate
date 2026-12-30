@@ -19,6 +19,8 @@
 - 💰 **Hvad koster huset?** Se abonnementer og service samlet pr. måned og år, hvad der koster mest, og hvad I har købt. Bladr tilbage til de andre år.
 - 🏷️ **Hvad er det værd nu?** FixMate skønner værdien ud fra pris, alder og slags. Den står på hver ting og på listen til forsikringen.
 - 🎁 **Gavekort.** Gem beløb, kode og udløbsdato. Du får besked 30 og 7 dage før, det udløber, og kan trække fra, når du har brugt noget af det.
+- 🚗 **Bilen.** Skriv næste syn ind, så får du besked 30 og 7 dage før. Skriv kilometer og beløb, når du tanker eller lader, så kan du se, hvor meget den bruger, og hvad en kilometer koster med service og reparationer.
+- 🎨 **Maling og farver.** Gem farvekode, glans, mærke og butik for hvert rum, så du kan købe den rigtige igen. Sæt den på indkøbslisten med ét tryk.
 - ✍️ **Skriv til butikken.** Er noget gået i stykker, laver FixMate et udkast på dansk eller engelsk med købsdato, model, serienummer og fejlen. Du retter i det og sender det selv.
 - ↩️ **Sendes retur.** Skriv den sidste dag for at sende en ting tilbage, så får du besked, før det er for sent.
 - 🔔 **Besked på telefonen**, når en opgave skal laves, og igen efter en uge. Tryk *Lavet* eller *Om en uge* i beskeden.

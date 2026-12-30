@@ -22,7 +22,9 @@ def test_en_opgave_uden_sin_ting() -> None:
 @pytest.mark.parametrize("seed", range(6))
 async def test_bogen_kan_altid_laeses_igen(seed) -> None:
     luck, book, keys = random.Random(seed), Book(), []
-    regrets = Undo(lambda: book, ("things", "tasks", "crafts", "contracts", "cards"))
+    regrets = Undo(
+        lambda: book, ("things", "tasks", "crafts", "contracts", "cards", "cars", "paints")
+    )
 
     def one() -> None:
         thing, task = luck.choice([*book.things, ""]), luck.choice([*book.tasks, ""])

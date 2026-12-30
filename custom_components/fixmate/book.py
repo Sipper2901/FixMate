@@ -15,6 +15,7 @@ from .fields import day as _day
 from .fields import number as _number
 from .fields import phone as _phone
 from .fields import text as _text
+from .garage import Garage
 from .papers import Papers
 
 MAX_LOOSE = 20  # kvitteringer, der er sendt, men endnu ikke sat på en ting
@@ -151,7 +152,7 @@ def used_files(data: Mapping[str, Any]) -> set[str]:
     return files | {p["id"] for t in data["tasks"].values() for p in shots(t)}
 
 
-class Book(Papers):
+class Book(Papers, Garage):
     """Al data som almindelige ordbøger, så den kan gemmes direkte."""
 
     def __init__(self, data: Mapping[str, Any] | None = None, home: str = "DK") -> None:
@@ -162,6 +163,7 @@ class Book(Papers):
         self.loose: dict[str, dict[str, Any]] = data.get("loose") or {}
         self.crafts: dict[str, dict[str, str]] = data.get("crafts") or {}
         self.load_papers(data)
+        self.load_garage(data)
         self.settings: dict[str, Any] = {**SETTINGS, **(data.get("settings") or {})}
         for thing in self.things.values():
             if "claims" not in thing:  # fra 0.1.0, hvor garanti og reklamation var ét felt
@@ -185,6 +187,8 @@ class Book(Papers):
             "crafts": self.crafts,
             "contracts": self.contracts,
             "cards": self.cards,
+            "cars": self.cars,
+            "paints": self.paints,
             "settings": self.settings,
         }
 
@@ -249,6 +253,7 @@ class Book(Papers):
             raise BookError("gone")
         gone = {k: t for k, t in self.tasks.items() if t["thing"] == key}
         self.tasks = {k: t for k, t in self.tasks.items() if k not in gone}
+        self.let_go()
         ids = [f["id"] for f in thing["files"]] + [p["id"] for t in gone.values() for p in shots(t)]
         return [i for i in ids if self.file(i) is None]
 
@@ -452,6 +457,7 @@ class Book(Papers):
                     raise BookError("backup")
                 book.crafts[key] = _craft(craft)
             book.restore_papers(raw)
+            book.restore_garage(raw)
             for key, task in raw.tasks.items():
                 if not THING_ID.match(key):
                     raise BookError("backup")
@@ -472,6 +478,9 @@ class Book(Papers):
                 task["craft"] = ""
             if task["thing"] and task["thing"] not in self.things:
                 task["thing"] = ""
+        for car in self.cars.values():
+            if car["thing"] and car["thing"] not in self.things:
+                car["thing"] = ""
 
     def add_missing(self, other: Book) -> None:
         """Tag det med fra en backup, som ikke er her i forvejen. Intet bliver ændret."""
@@ -487,10 +496,14 @@ class Book(Papers):
             raise BookError("full")
         if len(self.crafts) + len(crafts) > MAX_CRAFTS:
             raise BookError("full")
+        cars, paints = self.new_garage(other)  # før noget bliver ændret: enten alt eller intet
         self.add_papers(other)
+        self.cars = {**self.cars, **cars}
+        self.paints = {**self.paints, **paints}
         self.crafts = {**self.crafts, **crafts}
         self.things = {**self.things, **things}
         self.tasks = {**self.tasks, **tasks}
+        self.let_go()
 
     def files(self) -> set[str]:
         """Alle filer, der er i brug."""
@@ -914,6 +927,7 @@ class Book(Papers):
             "things": sorted(things, key=lambda t: t["name"].casefold()),
             "tasks": sorted(tasks, key=lambda t: (t["due"] or "9999", t["title"].casefold())),
             **self.public_papers(today),
+            **self.public_garage(today),
             "settings": self.settings,
             "spent": self.spent(today.year),
             "today": today.isoformat(),

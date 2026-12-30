@@ -91,6 +91,39 @@ async def run(first: Any, house: Any, base: str) -> None:
     await page.locator("#main [data-act=use-card]").wait_for()
     await shot("husk-ogsaa")
 
+    # Bilen: synet, to tankninger og prisen pr. kilometer. Og malingen i stuen
+    await page.goto(f"{base}/fixmate?cars=1", timeout=90000)
+    await box.locator("[data-act=edit-car]").click(timeout=60000)
+    await box.locator("[name=name]").fill("Skoda <b>")
+    await box.locator("[name=plate]").fill("ab 12 345")
+    await box.locator("[name=check]").fill(soon)
+    await box.locator(".btn.go").click()
+    for km, cost in (("10000", "600"), ("10.500", "x"), ("10500", "750")):
+        if not await box.locator("[name=km]").count():
+            await box.locator("[data-act=fuel]").click()
+        await box.locator("[name=km]").fill(km)
+        await box.locator("[name=amount]").fill("30")
+        await box.locator("[name=cost]").fill(cost)
+        await box.locator(".btn.go").click()
+        if cost == "x":
+            await box.locator(".err:not(:empty)").wait_for()
+        else:
+            await box.locator("[data-act=remove_fuel]").first.wait_for()
+    await box.locator(".facts", has_text="1,50").wait_for()
+    await shot("bil")
+    await page.goto(f"{base}/fixmate?paints=1", timeout=90000)
+    await box.locator("[data-act=paint]").click(timeout=60000)
+    await box.locator("[name=room]").fill("Stue <b>")
+    await box.locator("[name=code]").fill("S 0502-Y")
+    await box.locator("[name=color]").evaluate(
+        "(el) => { el.value = '#ddeecc'; el.dispatchEvent(new Event('input')); }"
+    )
+    await box.locator(".btn.go").click()
+    await box.get_by_text("S 0502-Y").wait_for()
+    await shot("maling")
+    await box.locator("[data-act=close]").click()
+    await page.locator("#main [data-act=checked]").wait_for()
+
     await page.goto(f"{base}/fixmate?thing={thing}", timeout=90000)
     await box.locator("[data-act=new-task]").click(timeout=60000)
     await box.locator("[name=name]").fill("Ny patron")

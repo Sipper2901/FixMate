@@ -1,4 +1,5 @@
 /** Hvad huset koster om året, og et skøn over, hvad tingene er værd i dag. */
+import { fuelIn } from "./garage.js";
 import { KINDS, say } from "./text.js";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -60,7 +61,8 @@ export const withMoney = (Base) => class extends Base {
   }
 
   costs(year = Number(this.data.today.slice(0, 4))) {
-    const { tasks, things, today, monthly } = this.data;
+    const { tasks, things, today, monthly, cars } = this.data;
+    const fuel = fuelIn(cars, year);
     const now = Number(today.slice(0, 4));
     const y = yearOf(year, tasks, things);
     const service = perMonth(tasks, today);
@@ -77,6 +79,7 @@ export const withMoney = (Base) => class extends Base {
       <h3>🔧 ${this.t("costsService")}: ${esc(this.money(y.service))}</h3>
       ${y.service ? `<div class="months">${y.months.map((n, i) => `<div title="${esc(`${month(i)}: ${this.money(n)}`)}" role="img" aria-label="${esc(`${month(i)}: ${this.money(n)}`)}"><i style="height:calc((100% - 18px) * ${(n / most).toFixed(3)})"></i><small>${esc(month(i).slice(0, 3))}</small></div>`).join("")}</div>
       ${y.top.map(([id, cost]) => `<div class="row">${name(id)}<b>${esc(this.money(cost))}</b></div>`).join("")}` : `<p>${this.t("costsNone", { year })}</p>`}
+      ${fuel ? `<div class="row"><span class="t"><b>⛽ ${this.t("costsFuel")}</b></span><b>${esc(this.money(fuel))}</b></div>` : ""}
       ${y.bought.length ? `<h3>🛒 ${this.t("costsBought")}: ${esc(this.money(y.buys))}</h3>${y.bought.map((t) => `<div class="row">${name(t.id)}<b>${esc(this.money(t.price))}</b></div>`).join("")}` : ""}
       <div class="acts"><button class="btn" data-act="contracts">📑 ${this.t("contracts")}</button><button class="btn" data-act="close">${this.t("close")}</button></div>`, () => this.costs(year));
   }
