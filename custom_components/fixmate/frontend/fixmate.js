@@ -1,6 +1,7 @@
 // FixMates side og kort. Al data kommer fra Home Assistant; her bliver det kun vist.
 import { dress, follow, lookCss, lookTitle, openLook, wear } from "./look.js";
 import { hubTitle, offerUndo, openHub } from "./hub.js";
+import { byRoom, csv, worth } from "./insure.js";
 import { qrSvg } from "./qr.js";
 import { COUNTRIES, KINDS, TEXT, UNITS, complaint, every, guessKind, say, tel, when } from "./text.js";
 
@@ -467,7 +468,7 @@ class FixMatePanel extends Base {
     return `<input class="search" type="search" placeholder="${this.t("search")}" aria-label="${this.t("search")}" value="${esc(this.query || "")}">
       <div class="chips">${["all", "nodate", "nofile", "covered", "lent"].map((k) => `<button class="${this.filter === k ? "on" : ""}" data-act="filter" data-id="${k}" aria-pressed="${this.filter === k}">${this.t(`f_${k}`)}</button>`).join("")}</div>
       <div id="list">${this.tiles()}</div>
-      <div class="acts"><button class="btn go" data-act="new-thing">＋ ${this.t("addThing")}</button><button class="btn" data-act="receipt">🧾 ${this.t("receipt")}</button><button class="btn" data-act="devices">${this.t("fromHa")}</button><button class="btn" data-act="crafts">👷 ${this.t("crafts")}</button>${this.data.things.length ? `<button class="btn" data-act="labels">🏷️ ${this.t("printAll")}</button>` : ""}</div>`;
+      <div class="acts"><button class="btn go" data-act="new-thing">＋ ${this.t("addThing")}</button><button class="btn" data-act="receipt">🧾 ${this.t("receipt")}</button><button class="btn" data-act="devices">${this.t("fromHa")}</button><button class="btn" data-act="crafts">👷 ${this.t("crafts")}</button>${this.data.things.length ? `<button class="btn" data-act="labels">🏷️ ${this.t("printAll")}</button><button class="btn" data-act="insure">📋 ${this.t("insure")}</button>` : ""}</div>`;
   }
 
   tiles() {
@@ -512,6 +513,7 @@ class FixMatePanel extends Base {
     else if (act === "label") this.label(id);
     else if (act === "labels") this.print(this.data.things.filter((x) => this.shown.includes(x.id)));
     else if (act === "print") this.print([this.thing(id)].filter(Boolean));
+    else if (act === "insure") this.insure();
     else if (act === "new-thing") this.thingForm({});
     else if (act === "edit-thing") this.thingForm(this.thing(id));
     else if (act === "thing") this.sheet(id);
@@ -709,6 +711,79 @@ class FixMatePanel extends Base {
     page.document.write(`<!doctype html><meta charset="utf-8"><title>FixMate</title><style>body{font:14px system-ui;margin:10mm;display:flex;flex-wrap:wrap;gap:4mm}div{width:36mm;padding:2mm;border:1px dashed #999;text-align:center;break-inside:avoid}svg{width:32mm;height:32mm;display:block;margin:auto}b{display:block;overflow-wrap:anywhere}</style>${things.map((t) => `<div>${qrSvg(this.tagUrl(t.id))}<b>${esc(t.name)}</b></div>`).join("")}`);
     page.document.close();
     setTimeout(() => page.print(), 300);
+  }
+
+  // --- til forsikringen ---
+
+  /** Kun kvitteringer og billeder af tingen. Manualer skal forsikringen ikke have. */
+  proofs(thing) {
+    const papers = thing.files.filter((f) => f.receipt || f.type !== "application/pdf");
+    return papers.sort((a, b) => !!b.receipt - !!a.receipt);
+  }
+
+  insure() {
+    const all = this.data.things;
+    const missing = all.filter((t) => t.price === null || !this.proofs(t).length).sort((a, b) => a.name.localeCompare(b.name));
+    const rooms = byRoom(all, (t) => this.area(t.area), say(this.lang, "noRoom"));
+    this.open(`${this.head(`📋 ${this.t("insure")}`)}<p>${this.t("insureHint")}</p><form>
+      <h3>${this.t("insureRooms")}</h3>${rooms.map(([name, rows, sum], n) => `<label class="check"><input type="checkbox" name="room" value="${n}" checked>${esc(name)} (${rows.length})${sum ? ` · ${esc(this.money(sum))}` : ""}</label>`).join("")}
+      <label class="check"><input type="checkbox" name="pics" checked>🧾 ${this.t("insurePics")}</label>
+      <p><b>${this.t("insureSum")}: <span id="sum"></span></b></p>
+      <div class="acts"><button class="btn go">🖨️ ${this.t("insurePrint")}</button><button class="btn" type="button" id="csv">⬇️ ${this.t("insureCsv")}</button><button class="btn" type="button" data-act="close">${this.t("close")}</button></div></form>
+      ${missing.length ? `<h3>${this.t("insureMissing", { n: missing.length })}</h3>${missing.slice(0, 50).map((t) => `<div class="row"><button class="link t" data-act="edit-thing" data-id="${esc(t.id)}"><b>${KINDS[t.kind][0]} ${esc(t.name)}</b><small>${[t.price === null && this.t("noPrice"), !this.proofs(t).length && this.t("noProof")].filter(Boolean).join(" · ")}</small></button></div>`).join("")}` : ""}`);
+    const form = this.dialog.querySelector("form");
+    const chosen = () => rooms.filter((_, n) => form.querySelector(`[name=room][value="${n}"]`).checked);
+    const sum = () => {
+      form.querySelector("#sum").textContent = this.money(worth(chosen().flatMap(([, rows]) => rows)));
+    };
+    form.addEventListener("input", sum);
+    sum();
+    form.querySelector("#csv").addEventListener("click", () => this.insureFile(chosen()));
+    this.onSave = async (data) => this.insurePaper(chosen(), data.has("pics"));
+  }
+
+  insureFile(rooms) {
+    const head = ["room", "name", "brand", "model", "serial", "bought", "shop", "price", "proofs"].map((k) => say(this.lang, k));
+    const rows = rooms.flatMap(([room, things]) => things.map((t) => [room, t.name, t.brand, t.model, t.serial, t.bought || "", t.shop, t.price ?? "", this.proofs(t).map((f) => f.name).join(", ")]));
+    const url = URL.createObjectURL(new Blob([csv([head, ...rows], !this.lang)], { type: "text/csv" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `FixMate ${this.data.today}.csv`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  async insurePaper(rooms, pics) {
+    if (!rooms.length) return;
+    const page = window.open("", "_blank"); // med det samme, ellers stopper browseren det
+    if (!page) {
+      this.toast(say(this.lang, "noPrint"));
+      return;
+    }
+    const things = rooms.flatMap(([, rows]) => rows);
+    const links = {};
+    if (pics) {
+      const files = things.flatMap((t) => this.proofs(t)).filter((f) => f.type !== "application/pdf");
+      await Promise.all(files.map(async ({ id }) => {
+        const signed = await this._hass.callWS({ type: "auth/sign_path", path: `/api/fixmate/file/${id}`, expires: 300 }).catch(() => null);
+        if (signed) links[id] = this._hass.hassUrl ? this._hass.hassUrl(signed.path) : signed.path;
+      }));
+    }
+    if (page.closed) return;
+    const facts = (t) => [[t.brand, t.model].filter(Boolean).join(" "), t.serial && `${say(this.lang, "serial")}: ${t.serial}`, t.bought && `${say(this.lang, "bought")} ${this.day(t.bought)}`, t.shop].filter(Boolean).join(" · ");
+    const row = (t) => `<tr><td><b>${esc(t.name)}</b><br><small>${esc(facts(t))}</small>${this.proofs(t).some((f) => !links[f.id]) ? `<br><small>📎 ${esc(this.proofs(t).filter((f) => !links[f.id]).map((f) => f.name).join(", "))}</small>` : ""}${this.proofs(t).some((f) => links[f.id]) ? `<div>${this.proofs(t).filter((f) => links[f.id]).map((f) => `<img src="${esc(links[f.id])}" alt="${esc(f.name)}">`).join("")}</div>` : ""}</td><td class="n">${t.price === null ? "–" : esc(this.money(t.price))}</td></tr>`;
+    page.document.write(`<!doctype html><html lang="${this.lang ? "en" : "da"}"><meta charset="utf-8"><title>${this.t("insureTitle")}</title><style>body{font:13px system-ui;margin:12mm;color:#111;background:#fff}table{width:100%;border-collapse:collapse}td{padding:2mm 0;border-bottom:1px solid #ccc;vertical-align:top;overflow-wrap:anywhere}tr{break-inside:avoid}.n{text-align:right;white-space:nowrap;padding-left:4mm}h2{font-size:15px;margin:6mm 0 1mm;display:flex;justify-content:space-between;break-after:avoid}img{max-width:60mm;max-height:80mm;margin:2mm 2mm 0 0}small{color:#444}</style>
+      <h1>${this.t("insureTitle")}</h1><p>${esc(this.day(this.data.today))} · ${this.t("insureCount", { n: things.length })} · <b>${this.t("insureSum")}: ${esc(this.money(worth(things)))}</b><br><small>${this.t("insureNote")}</small></p>
+      ${rooms.map(([name, rows, sum]) => `<h2><span>${esc(name)}</span><span>${esc(this.money(sum))}</span></h2><table>${rows.map(row).join("")}</table>`).join("")}`);
+    page.document.close();
+    // Vent på billederne, men ikke for evigt
+    const loaded = Promise.all([...page.document.images].map((img) => img.complete || new Promise((done) => {
+      img.onload = img.onerror = done;
+    })));
+    await Promise.race([loaded, new Promise((done) => setTimeout(done, 20000))]);
+    setTimeout(() => page.closed || page.print(), 300);
   }
 
   // --- spørg manualen ---

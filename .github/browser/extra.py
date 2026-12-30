@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any
 
 import __main__ as main
+
+# I stedet for at printe huskes det, der står på papiret. Vinduet er her i siden selv
+PAPER = """() => { window.open = () => {
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  const page = frame.contentWindow;
+  page.print = () => { window.printed = page.document.body.innerText; };
+  return page; }; }"""
 
 
 async def run(first: Any, house: Any, base: str) -> None:
@@ -69,6 +77,22 @@ async def run(first: Any, house: Any, base: str) -> None:
     await box.locator("#follow").click()
     await page.locator("#toast:popover-open").wait_for()  # over vinduet, ikke bag det
     await shot("brev")
+
+    # Listen til forsikringen: som fil og på papir
+    await page.goto(f"{base}/fixmate", timeout=90000)
+    await page.locator("[data-act=tab][data-id=things]").click(timeout=60000)
+    await page.locator("[data-act=insure]").click()
+    assert "4.999" in await box.locator("#sum").inner_text()
+    await shot("forsikring")
+    async with page.expect_download() as wait:
+        await box.locator("#csv").click()
+    text = Path(await (await wait.value).path()).read_text(encoding="utf-8-sig")
+    assert '"Boremaskine";"Bosch";"GSR 18";"FD12"' in text and ";4999;" in text, text
+    await page.evaluate(PAPER)
+    await box.locator("button.go").click()
+    await page.wait_for_function("window.printed")
+    paper = await page.evaluate("window.printed")
+    assert "Boremaskine" in paper and "FD12" in paper and "4.999" in paper, paper
     assert not bad, bad
     await page.close()
     print("Udlån, håndværkere og brevet virker", flush=True)

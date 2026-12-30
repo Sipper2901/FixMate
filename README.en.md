@@ -30,6 +30,7 @@
 - 💾 **Export and import.** Download everything as one file, including receipts and manuals. When you import it, you can add what you're missing or replace everything.
 - 🎨 **Your own look.** Tap the palette at the top and choose colour, style and light or dark. It follows you on every screen.
 - 🏠 **RoomMate.** Choose a device on the thing, and [RoomMate](https://github.com/Sipper2901/RoomMate) 0.9.0 shows purchase date and warranty when you tap it.
+- 📋 **For insurance.** Get a list of your things room by room with price, purchase date, serial number and receipts. Print it, save it as a PDF or download it for a spreadsheet. It also shows what's missing a price or a receipt.
 - 📖 **History and cost**, so you can see what service has cost this year.
 - 💰 **The cost of a lifetime.** See on each thing what it has cost in total with service and repairs, and what that is per year.
 - 📷 **Before and after.** Take pictures before you start and when the task is done. They are kept in the history and included in the backup.
