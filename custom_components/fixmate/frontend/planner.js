@@ -17,8 +17,19 @@ export function upkeep(tasks,today) {
   }).filter(x=>x.day && x.days<=90).sort((a,b)=>a.days-b.days);
 }
 
+export function example(da) {
+  const t=(dk,en)=>da?dk:en;
+  const h={states:{},user:{id:"example"},config:{time_zone:"UTC"}};
+  const today="2028-04-03";
+
+  const thing={name:t("Ventilation","Ventilation unit"),bought:"2025-03-12",parts:[{name:t("Filter","Filter"),number:"A1"}]};
+  const task={name:t("Skift filter","Replace filter"),due:"2028-04-10",
+    history:["2027-01-10","2027-06-10","2027-11-10"].map(day=>({day,cost:120}))};
+  return {sample:true,_hass:h,lang:!da,money:n=>n+" kr.",thing:()=>thing,data:{things:[thing],tasks:[task],today}};
+}
+
 export function openPlanner(app) {
-  const {section,t,node,input,live,notes,select,advice}=panel(app._hass,app.lang?"Workshop":"Værksted",!app.lang);
+  const {section,t,node,input,live,notes,select,advice}=panel(app._hass,app.lang?"Workshop":"Værksted",!app.lang, {app:"FixMate",sample:!!app.sample,start:["Tilføj en ting, dens købsdato og en serviceopgave.","Add an item, its purchase date and a service task."],help:["Prøv at angive levetiden. Udskiftningsåret er et skøn. Servicefristen har forrang.","Try entering a lifespan. Replacement year is an estimate. Follow the service deadline."],demo:danish=>openPlanner(example(danish))});
   const {tasks,things}=app.data;
   const next=upkeep(tasks,app.data.today);
   const known=next.filter(x=>x.cost!==null);
@@ -34,12 +45,12 @@ export function openPlanner(app) {
     years.min="1"; years.max="100"; years.step="1";
     live(budget,()=>t("Planlægningsår ud fra købsdato · ","Planning year based on purchase date · ")+(+dated[thing.selectedIndex].bought.slice(0,4)+ +years.value));
   }
-  const care=section(t("Næste vedligehold","Next maintenance"));
+  const care=section(t("Næste vedligehold","Next maintenance"),"care");
   node(care,"p",t("Skøn ud fra medianen af intervaller mellem mindst tre udførelser. Følg altid serviceplanen.","Estimated from median gaps between at least three visits. Always follow the service schedule."));
   const estimates=tasks.map(x=>[forecast(x.history),x]).filter(([day])=>day).sort(([a],[b])=>a.localeCompare(b));
   for(const [day,x] of estimates) node(care,"p",[day,app.thing(x.thing)?.name,x.name,x.needs].filter(Boolean).join(" · "));
   if(!estimates.length) node(care,"p",t("Mangler historik.","Not enough history."));
-  const parts=section(t("Reservedelslager","Spare parts"));
+  const parts=section(t("Reservedelslager","Spare parts"),"parts");
   for(const x of things) for(const p of x.parts) node(parts,"p",[x.name,p.name,p.number].filter(Boolean).join(" · "));
   const name=input(parts,t("Del","Part"));
   const qty=input(parts,t("På lager","In stock"),1,"number");
@@ -47,7 +58,7 @@ export function openPlanner(app) {
   qty.step=min.step="1";
   notes(parts,t("Gem optælling","Save count"),"fix.stock",()=>name.value.trim() && qty.value && min.value && qty.checkValidity() && min.checkValidity() ?
     name.value.trim()+" · "+qty.value+" / "+min.value+(+qty.value< +min.value?t(" · Bestil "," · Order ")+(+min.value-qty.value):""):"");
-  const recall=section(t("Tilbagekaldelser","Recalls"));
+  const recall=section(t("Tilbagekaldelser","Recalls"),"recall");
   node(recall,"p",t("Kopiér modelnummeret fra en officiel advarsel. Tjek selv serie og år. Ingen automatisk overvågning.","Copy a model from an official notice. Verify series and year. No automatic monitoring."));
   const query=input(recall,t("Modelnummer","Model number"));
   live(recall,()=>things.filter(x=>query.value.trim() && x.model?.toLowerCase().includes(query.value.trim().toLowerCase())).map(x=>[x.name,x.brand,x.model].join(" · ")).join("\n")||t("Intet match i dine ting.","No match among your items."));
@@ -55,5 +66,5 @@ export function openPlanner(app) {
   link.href="https://ec.europa.eu/safety-gate-alerts/screen/webReport";
   link.target="_blank";
   link.rel="noopener noreferrer";
-  notes(section(t("Renovering","Renovation")),t("Projekt og næste trin","Project and next step"),"fix.projects");
+  notes(section(t("Renovering","Renovation"),"notes"),t("Projekt og næste trin","Project and next step"),"fix.projects");
 }
