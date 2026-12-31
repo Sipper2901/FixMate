@@ -67,4 +67,21 @@ export function openPlanner(app) {
   link.target="_blank";
   link.rel="noopener noreferrer";
   notes(section(t("Renovering","Renovation"),"notes"),t("Projekt og næste trin","Project and next step"),"fix.projects");
+
+  const restock=section(t("Dele til næste service","Parts for upcoming service"),"nextparts");
+  const horizon=input(restock,t("Inden for dage","Within days"),30,"number");
+  horizon.max="90";horizon.step="1";
+  live(restock,()=>{
+    const list=new Map();
+    for(const {day,x,days} of next){
+      if(days>+horizon.value)continue;
+      const item=app.thing(x.thing);
+      const label=String(x.needs||"").trim();
+      if(!label)continue;
+      const match=item?.parts?.find(p=>p.name && label.toLowerCase().includes(p.name.toLowerCase()));
+      const id=[item?.name,label,match?.number].filter(Boolean).join(" · ");
+      if(!list.has(id))list.set(id,day);
+    }
+    return [...list].map(([label,day])=>day+" · "+label).join("\n")||t("Tilføj materialer til serviceopgaverne.","Add required parts to service tasks.");
+  });
 }
