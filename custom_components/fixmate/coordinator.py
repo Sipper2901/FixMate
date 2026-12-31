@@ -262,6 +262,11 @@ class FixMate:
 
     # --- de andre Mate-apps ----------------------------------------------------------------
 
+    def part_names(self) -> list[str]:
+        names = [p["name"] for thing in self.book.things.values() for p in thing["parts"]]
+        names.extend(self.book.tasks[key]["needs"] for key in self.book.waiting(self.today))
+        return list(dict.fromkeys(x for x in names if x))[:100]
+
     @callback
     def join(self) -> None:
         self.entry.async_on_unload(
@@ -271,6 +276,7 @@ class FixMate:
                 "FixMate",
                 f"/{PANEL_URL}",
                 today=self.for_today,
+                part_names=self.part_names,
                 task=self.mate_task,
                 thing=self.mate_thing,
                 setup=self.setup,
@@ -298,6 +304,7 @@ class FixMate:
                     "icon": "🔧",
                     "text": self.book.title(key),
                     "note": task["needs"] or task["note"],
+                    "area": thing.get("area", ""),
                     "level": "now",
                     "url": f"/{PANEL_URL}" + (f"?thing={task['thing']}" if thing else ""),
                     "devices": [thing["device"]] if thing.get("device") else [],
