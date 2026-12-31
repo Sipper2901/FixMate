@@ -162,3 +162,11 @@ The event `fixmate_task_done` is sent every time a task is done.
 - If you remove the integration, the service log and files stay, so they are there again if you set it up anew.
 - A file can be 10 MB, and there is room for 10 files per thing.
 - FixMate tells you what you have written. It doesn't know whether a filter is dirty unless a sensor measures it.
+
+## Get started with ✨
+
+Select **Get started** to try a fictional day and choose beginner or expert view in the shared menu. Use **Personalize** to adjust it later.
+
+**Together** combines today's agenda, urgent updates and your due PostMate tasks. Link your account to a person to see your tasks. See drinks for planned meals or choose a guest menu. Enter runtime, kWh and a deadline for a WattMate price estimate for cooking or printing. Nothing starts automatically. Check spare part and model name matches manually. FixMate tasks appear in RoomMate rooms linked to the relevant area. Update connected apps for all suggestions.
+
+**My data** can copy your layout, portion samples, models, work list, stock and projects between devices. Compare copies, save a selected list to your account and download it on another device in the same installation. Reopen the list. Transfers are manual and replace the entire selected copy.
