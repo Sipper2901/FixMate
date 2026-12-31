@@ -438,7 +438,7 @@ class FixMatePanel extends Panel {
     const body = !this.data ? `<div class="empty">${this.t(this.failed ? "off" : "loading")}</div>` : this.tab === "overview" ? this.overview() : this.list();
     this.main.innerHTML = `<div class="page"><header>
         <button data-act="menu" aria-label="${this.t("menu")}">☰</button><h1>🔧 FixMate</h1>
-        <button data-act="planner" aria-label="${this.lang ? "Workshop" : "Værksted"}" title="${this.lang ? "Workshop" : "Værksted"}">📋</button>
+        <button data-act="planner" ${this.data ? "" : "disabled"} aria-label="${this.lang ? "Workshop" : "Værksted"}" title="${this.lang ? "Workshop" : "Værksted"}">📋</button>
         <button data-act="hub" aria-label="${esc(hubTitle(this._hass))}" title="${esc(hubTitle(this._hass))}">✨</button>
         <button data-act="look" aria-label="${esc(lookTitle(this._hass))}" title="${esc(lookTitle(this._hass))}">🎨</button>
         ${this.data ? `<button data-act="settings" aria-label="${this.t("settings")}">⚙️</button>` : ""}</header>
