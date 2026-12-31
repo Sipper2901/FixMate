@@ -1,3 +1,4 @@
+import { openPlanner } from "./planner.js";
 // FixMates side og kort. Al data kommer fra Home Assistant; her bliver det kun vist.
 import { dress, follow, lookCss, lookTitle, openLook, wear } from "./look.js";
 import { hubTitle, offerUndo, openHub } from "./hub.js";
@@ -437,6 +438,7 @@ class FixMatePanel extends Panel {
     const body = !this.data ? `<div class="empty">${this.t(this.failed ? "off" : "loading")}</div>` : this.tab === "overview" ? this.overview() : this.list();
     this.main.innerHTML = `<div class="page"><header>
         <button data-act="menu" aria-label="${this.t("menu")}">☰</button><h1>🔧 FixMate</h1>
+        <button data-act="planner" aria-label="${this.lang ? "Workshop" : "Værksted"}" title="${this.lang ? "Workshop" : "Værksted"}">📋</button>
         <button data-act="hub" aria-label="${esc(hubTitle(this._hass))}" title="${esc(hubTitle(this._hass))}">✨</button>
         <button data-act="look" aria-label="${esc(lookTitle(this._hass))}" title="${esc(lookTitle(this._hass))}">🎨</button>
         ${this.data ? `<button data-act="settings" aria-label="${this.t("settings")}">⚙️</button>` : ""}</header>
@@ -523,6 +525,7 @@ class FixMatePanel extends Panel {
       this.draw();
     } else if (act === "settings") this.settings();
     else if (act === "look") openLook(this._hass, "fixmate", { accent: "#2f7d6d" });
+    else if (act === "planner") openPlanner(this);
     else if (act === "hub") openHub(this._hass);
     else if (act === "ask") this.askForm(id);
     else if (act === "label") this.label(id);
