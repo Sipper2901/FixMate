@@ -166,7 +166,9 @@ async def test_rettet_mens_der_bliver_sendt(hass, entry) -> None:  # noqa: F811
 
     hass.services.async_register("notify", "mobile_app_a", notify)
     mate.book.set_settings({"phones": ["mobile_app_a"]})
-    await mate.remind()  # må ikke gå i stykker, for så bliver det hele sendt igen
+    # Hold begge garantier inden for varslet uanset datoen på testmaskinen.
+    with patch.object(type(mate), "today", TODAY):
+        await mate.remind()  # må ikke gå i stykker, for så bliver det hele sendt igen
     assert any("Ovn" in x for x in sent) and any("Vask" in x for x in sent)
 
 
