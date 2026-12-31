@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import os
-from datetime import date, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import __main__ as main
 
@@ -52,7 +53,7 @@ async def run(first: Any, house: Any, base: str) -> None:
     await shot("haandvaerkere")
 
     # Et abonnement, der snart skal siges op, og et gavekort, der bliver brugt af
-    soon = (date.today() + timedelta(days=20)).isoformat()
+    soon = (datetime.now(ZoneInfo("Europe/Copenhagen")).date() + timedelta(days=20)).isoformat()
     await page.goto(f"{base}/fixmate?contracts=1", timeout=90000)
     await box.locator("[data-act=contract]").first.click(timeout=60000)
     await box.locator("[name=name]").fill("Mobil <b>")
@@ -185,8 +186,9 @@ async def run(first: Any, house: Any, base: str) -> None:
     await shot("koster")
     back = box.locator("[data-act=costs]").first
     if await back.is_enabled():
+        previous = datetime.now(ZoneInfo("Europe/Copenhagen")).year - 1
         await back.click()
-        await box.locator("h3", has_text=str(date.today().year - 1)).wait_for()
+        await box.locator("h3", has_text=str(previous)).wait_for()
 
     # Listen til forsikringen: som fil og på papir
     await page.goto(f"{base}/fixmate", timeout=90000)
