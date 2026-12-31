@@ -7,9 +7,33 @@ export function forecast(history) {
   return new Date(dates.at(-1)+(gaps[mid]+gaps[gaps.length-1-mid])/2).toISOString().slice(0,10);
 }
 
+export function upkeep(tasks,today) {
+  return tasks.map(x=>{
+    const day=x.due || forecast(x.history);
+    const costs=x.history.map(y=>y.cost).filter(n=>Number.isFinite(n)&&n>=0).sort((a,b)=>a-b);
+    const n=costs.length;
+    return {x,day,days:(Date.parse(day)-Date.parse(today))/86400000,
+      cost:n?(costs[Math.floor(n/2)]+costs[Math.floor((n-1)/2)])/2:null};
+  }).filter(x=>x.day && x.days<=90).sort((a,b)=>a.days-b.days);
+}
+
 export function openPlanner(app) {
-  const {section,t,node,input,live,notes}=panel(app._hass,app.lang?"Workshop":"Værksted",!app.lang);
+  const {section,t,node,input,live,notes,select,advice}=panel(app._hass,app.lang?"Workshop":"Værksted",!app.lang);
   const {tasks,things}=app.data;
+  const next=upkeep(tasks,app.data.today);
+  const known=next.filter(x=>x.cost!==null);
+  const first=next[0];
+  const budget=advice("fix",[
+    first && ["service",first.x.title||first.x.name,first.day+" · "+(first.x.due?t("Planlagt frist","Scheduled deadline"):t("Skøn fra tidligere intervaller","Estimated from previous intervals"))],
+    known.length && ["cost",app.money(known.reduce((sum,x)=>sum+x.cost,0)),t("Forfaldne og næste 90 dage · medianpris for ","Due and next 90 days · median cost for ")+known.length+" / "+next.length+t(" opgaver, én gang hver."," tasks, once each.")],
+  ],t("Ingen kendte frister de næste 90 dage.","No known deadlines in the next 90 days."));
+  const dated=things.filter(x=>x.bought && x.bought<=app.data.today);
+  if(dated.length) {
+    const thing=select(budget,t("Planlæg udskiftning","Plan replacement"),dated.map(x=>x.name));
+    const years=input(budget,t("Forventet levetid fra producenten (år)","Manufacturer's expected lifespan (years)"),"","number");
+    years.min="1"; years.max="100"; years.step="1";
+    live(budget,()=>t("Planlægningsår ud fra købsdato · ","Planning year based on purchase date · ")+(+dated[thing.selectedIndex].bought.slice(0,4)+ +years.value));
+  }
   const care=section(t("Næste vedligehold","Next maintenance"));
   node(care,"p",t("Skøn ud fra medianen af intervaller mellem mindst tre udførelser. Følg altid serviceplanen.","Estimated from median gaps between at least three visits. Always follow the service schedule."));
   const estimates=tasks.map(x=>[forecast(x.history),x]).filter(([day])=>day).sort(([a],[b])=>a.localeCompare(b));
